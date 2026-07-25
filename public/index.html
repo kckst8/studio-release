@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Release Notes Generator</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main class="page">
+      <section class="card">
+        <h1>Release Notes Generator</h1>
+        <p>
+          Generate Azure Wiki-ready markdown from merged GitHub pull requests between two tags and the Azure DevOps work items linked in their descriptions.
+        </p>
+
+        <form id="release-notes-form" class="form">
+          <label>
+            <span>Repository URL</span>
+            <input id="repoUrl" name="repoUrl" placeholder="https://github.com/iTwin/studio" required />
+          </label>
+
+          <div class="grid">
+            <label>
+              <span>From tag</span>
+              <input id="fromTag" name="fromTag" placeholder="v1.11.4" required />
+            </label>
+            <label>
+              <span>To tag</span>
+              <input id="toTag" name="toTag" placeholder="v1.11.5-rc.1" required />
+            </label>
+          </div>
+
+          <details>
+            <summary>Optional credentials and Azure defaults</summary>
+            <div class="details-body">
+              <label>
+                <span>GitHub token</span>
+                <input id="githubToken" name="githubToken" type="password" placeholder="Optional, helps with rate limits" />
+              </label>
+
+              <div class="grid">
+                <label>
+                  <span>Azure organization</span>
+                  <input id="azureOrganization" name="azureOrganization" placeholder="bentleycs" />
+                </label>
+                <label>
+                  <span>Azure project</span>
+                  <input id="azureProject" name="azureProject" placeholder="iModelTechnologies" />
+                </label>
+              </div>
+
+              <label>
+                <span>Azure DevOps PAT</span>
+                <input id="azurePat" name="azurePat" type="password" placeholder="Required to fetch work item titles and types" />
+              </label>
+            </div>
+          </details>
+
+          <button id="submitButton" type="submit">Generate markdown</button>
+        </form>
+      </section>
+
+      <section class="card">
+        <div class="results-header">
+          <h2>Generated markdown</h2>
+          <div class="actions">
+            <button id="copyButton" type="button" disabled>Copy</button>
+            <button id="downloadButton" type="button" disabled>Download .md</button>
+          </div>
+        </div>
+
+        <pre id="status" class="status">Ready.</pre>
+        <textarea id="markdownOutput" rows="24" readonly placeholder="Your generated release notes will appear here."></textarea>
+      </section>
+    </main>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

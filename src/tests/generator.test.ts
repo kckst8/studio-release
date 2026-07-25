@@ -1,0 +1,274 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import { extractAzureWorkItemRefs, generateReleaseNotes, normalizeRepoUrl, renderMarkdown } from "../generator.js";
+
+test("normalizeRepoUrl supports GitHub URLs and owner/repo syntax", () => {
+  assert.deepEqual(normalizeRepoUrl("https://github.com/iTwin/studio"), {
+    owner: "iTwin",
+    repo: "studio",
+  });
+
+  assert.deepEqual(normalizeRepoUrl("iTwin/studio"), {
+    owner: "iTwin",
+    repo: "studio",
+  });
+
+  assert.deepEqual(normalizeRepoUrl("git@github.com:iTwin/studio.git"), {
+    owner: "iTwin",
+    repo: "studio",
+  });
+});
+
+test("normalizeRepoUrl rejects non-GitHub hosts", () => {
+  assert.throws(
+    () => normalizeRepoUrl("https://gitlab.com/iTwin/studio"),
+    /Only github\.com repository URLs are supported/,
+  );
+});
+
+test("extractAzureWorkItemRefs finds both AB references and full Azure DevOps URLs", () => {
+  const refs = extractAzureWorkItemRefs(
+    "Implements AB#123 and https://dev.azure.com/bentleycs/iModelTechnologies/_workitems/edit/456",
+  );
+
+  assert.deepEqual(refs, [
+    { id: 123 },
+    { id: 456, organization: "bentleycs", project: "iModelTechnologies" },
+  ]);
+});
+
+test("extractAzureWorkItemRefs deduplicates and supports visualstudio URLs", () => {
+  const refs = extractAzureWorkItemRefs(
+    [
+      "AB#5 AB#5",
+      "https://legacy.visualstudio.com/ProjectA/_workitems/edit/77",
+      "https://dev.azure.com/org/ProjectA/_workitems/edit/77",
+    ].join("\n"),
+  );
+
+  assert.deepEqual(refs, [
+    { id: 5 },
+    { id: 77, organization: "org", project: "ProjectA" },
+    { id: 77, organization: "legacy", project: "ProjectA" },
+  ]);
+});
+
+test("renderMarkdown groups work items by type", () => {
+  const markdown = renderMarkdown({
+    owner: "iTwin",
+    repo: "studio",
+    fromTag: "v1.0.0",
+    toTag: "v1.0.1",
+    workItems: [
+      {
+        id: 12,
+        organization: "bentleycs",
+        project: "iModelTechnologies",
+        title: "Fix startup issue",
+        type: "Bug",
+        state: "Done",
+        url: "https://dev.azure.com/bentleycs/iModelTechnologies/_workitems/edit/12",
+        pullRequests: [{ number: 5, title: "Fix startup", url: "https://github.com/iTwin/studio/pull/5", mergedAt: "2026-01-01T00:00:00Z", body: "" }],
+      },
+      {
+        id: 34,
+        organization: "bentleycs",
+        project: "iModelTechnologies",
+        title: "Add report export",
+        type: "User Story",
+        state: "Closed",
+        url: "https://dev.azure.com/bentleycs/iModelTechnologies/_workitems/edit/34",
+        pullRequests: [{ number: 8, title: "Add export", url: "https://github.com/iTwin/studio/pull/8", mergedAt: "2026-01-02T00:00:00Z", body: "" }],
+      },
+    ],
+    unlinkedPullRequests: [],
+  });
+
+  assert.match(markdown, /^# v1\.0\.1 Release Notes/m);
+  assert.match(markdown, /^## Bug$/m);
+  assert.match(markdown, /^## User Story$/m);
+  assert.match(markdown, /\[12\].*Fix startup issue/);
+  assert.match(markdown, /\[#5\]\(https:\/\/github\.com\/iTwin\/studio\/pull\/5\)/);
+});
+
+test("renderMarkdown includes empty-work-items section and unlinked pull requests", () => {
+  const markdown = renderMarkdown({
+    owner: "iTwin",
+    repo: "studio",
+    fromTag: "v1.0.0",
+    toTag: "v1.0.2",
+    workItems: [],
+    unlinkedPullRequests: [
+      {
+        number: 15,
+        title: "Refactor parser",
+        url: "https://github.com/iTwin/studio/pull/15",
+        mergedAt: "2026-01-03T00:00:00Z",
+        body: "",
+      },
+    ],
+  });
+
+  assert.match(markdown, /^## No linked Azure DevOps work items found$/m);
+  assert.match(markdown, /^- Pull requests without linked work items: 1$/m);
+});
+
+function mockJsonResponse(status: number, jsonBody: unknown) {
+  return new Response(JSON.stringify(jsonBody), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function installFetchMock(
+  handler: (url: URL, init: RequestInit | undefined) => Promise<Response> | Response,
+): () => void {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(
+      typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url,
+    );
+    return handler(url, init);
+  }) as typeof fetch;
+
+  return () => {
+    globalThis.fetch = originalFetch;
+  };
+}
+
+test("generateReleaseNotes builds markdown and summary from GitHub and Azure responses", async () => {
+  const restoreFetch = installFetchMock((url) => {
+    if (url.pathname === "/repos/iTwin/studio/compare/v1.0.0...v1.0.1") {
+      return mockJsonResponse(200, {
+        total_commits: 1,
+        commits: [{ sha: "abc123" }],
+      });
+    }
+
+    if (url.pathname === "/repos/iTwin/studio/commits/abc123/pulls") {
+      return mockJsonResponse(200, [
+        {
+          number: 42,
+          title: "Wire new release note endpoint",
+          html_url: "https://github.com/iTwin/studio/pull/42",
+          merged_at: "2026-07-01T12:00:00Z",
+          body: "Implements AB#101",
+        },
+      ]);
+    }
+
+    if (url.pathname === "/bentleycs/iModelTechnologies/_apis/wit/workitems") {
+      return mockJsonResponse(200, {
+        value: [
+          {
+            id: 101,
+            fields: {
+              "System.Title": "Generate stable release notes",
+              "System.WorkItemType": "User Story",
+              "System.State": "Done",
+            },
+          },
+        ],
+      });
+    }
+
+    throw new Error(`Unexpected URL in fetch mock: ${url.toString()}`);
+  });
+
+  try {
+    const result = await generateReleaseNotes({
+      repoUrl: "iTwin/studio",
+      fromTag: "v1.0.0",
+      toTag: "v1.0.1",
+      azureOrganization: "bentleycs",
+      azureProject: "iModelTechnologies",
+      azurePat: "test-pat",
+    });
+
+    assert.equal(result.summary.repo, "iTwin/studio");
+    assert.equal(result.summary.pullRequestCount, 1);
+    assert.equal(result.summary.workItemCount, 1);
+    assert.equal(result.summary.unlinkedPullRequestCount, 0);
+    assert.match(result.markdown, /^## User Story$/m);
+    assert.match(result.markdown, /\[101\]\(https:\/\/dev\.azure\.com\/bentleycs\/iModelTechnologies\/_workitems\/edit\/101\)/);
+  } finally {
+    restoreFetch();
+  }
+});
+
+test("generateReleaseNotes fails when AB references are present without Azure scope", async () => {
+  const restoreFetch = installFetchMock((url) => {
+    if (url.pathname === "/repos/iTwin/studio/compare/v1.0.0...v1.0.1") {
+      return mockJsonResponse(200, {
+        total_commits: 1,
+        commits: [{ sha: "abc123" }],
+      });
+    }
+
+    if (url.pathname === "/repos/iTwin/studio/commits/abc123/pulls") {
+      return mockJsonResponse(200, [
+        {
+          number: 42,
+          title: "Wire new release note endpoint",
+          html_url: "https://github.com/iTwin/studio/pull/42",
+          merged_at: "2026-07-01T12:00:00Z",
+          body: "Implements AB#101",
+        },
+      ]);
+    }
+
+    throw new Error(`Unexpected URL in fetch mock: ${url.toString()}`);
+  });
+
+  try {
+    await assert.rejects(
+      generateReleaseNotes({
+        repoUrl: "iTwin/studio",
+        fromTag: "v1.0.0",
+        toTag: "v1.0.1",
+      }),
+      /Provide both Azure organization and Azure project/,
+    );
+  } finally {
+    restoreFetch();
+  }
+});
+
+test("generateReleaseNotes fails when linked work items exist but Azure PAT is missing", async () => {
+  const restoreFetch = installFetchMock((url) => {
+    if (url.pathname === "/repos/iTwin/studio/compare/v1.0.0...v1.0.1") {
+      return mockJsonResponse(200, {
+        total_commits: 1,
+        commits: [{ sha: "abc123" }],
+      });
+    }
+
+    if (url.pathname === "/repos/iTwin/studio/commits/abc123/pulls") {
+      return mockJsonResponse(200, [
+        {
+          number: 42,
+          title: "Wire new release note endpoint",
+          html_url: "https://github.com/iTwin/studio/pull/42",
+          merged_at: "2026-07-01T12:00:00Z",
+          body: "https://dev.azure.com/bentleycs/iModelTechnologies/_workitems/edit/101",
+        },
+      ]);
+    }
+
+    throw new Error(`Unexpected URL in fetch mock: ${url.toString()}`);
+  });
+
+  try {
+    await assert.rejects(
+      generateReleaseNotes({
+        repoUrl: "iTwin/studio",
+        fromTag: "v1.0.0",
+        toTag: "v1.0.1",
+      }),
+      /Azure DevOps PAT is required/,
+    );
+  } finally {
+    restoreFetch();
+  }
+});

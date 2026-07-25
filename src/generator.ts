@@ -1,0 +1,450 @@
+import {
+  AzureScope,
+  AzureWorkItemRef,
+  GenerateReleaseNotesInput,
+  GenerateReleaseNotesResult,
+  PullRequestSummary,
+  RepoRef,
+  ResolvedWorkItemRef,
+  WorkItemDetails,
+  WorkItemWithPullRequests,
+} from "./types.js";
+
+interface GitHubCompareCommit {
+  sha: string;
+}
+
+interface GitHubCompareResponse {
+  total_commits: number;
+  commits: GitHubCompareCommit[];
+}
+
+interface GitHubPullRequestResponse {
+  number: number;
+  title: string;
+  html_url: string;
+  merged_at: string | null;
+  body: string | null;
+}
+
+interface AzureWorkItemsResponse {
+  value: Array<{
+    id: number;
+    fields: Record<string, string | undefined>;
+  }>;
+}
+
+const GITHUB_API_BASE_URL = "https://api.github.com";
+const MAX_CONCURRENCY = 8;
+const AZURE_BATCH_SIZE = 100;
+
+export function normalizeRepoUrl(input: string): RepoRef {
+  const trimmed = input.trim();
+  const sshMatch = /^git@github\.com:([^/]+)\/([^/]+?)(?:\.git)?$/i.exec(trimmed);
+
+  if (sshMatch) {
+    return {
+      owner: sshMatch[1]!,
+      repo: sshMatch[2]!,
+    };
+  }
+
+  if (/^[^/\s]+\/[^/\s]+$/.test(trimmed)) {
+    const [owner, repo] = trimmed.split("/", 2);
+    return {
+      owner: owner!,
+      repo: repo!.replace(/\.git$/i, ""),
+    };
+  }
+
+  let parsedUrl: URL;
+
+  try {
+    parsedUrl = new URL(trimmed);
+  } catch {
+    throw new Error("Enter a valid GitHub repository URL or owner/repo value.");
+  }
+
+  if (parsedUrl.hostname !== "github.com") {
+    throw new Error("Only github.com repository URLs are supported.");
+  }
+
+  const segments = parsedUrl.pathname.split("/").filter(Boolean);
+  if (segments.length < 2) {
+    throw new Error("GitHub repository URLs must include both owner and repository.");
+  }
+
+  return {
+    owner: segments[0]!,
+    repo: segments[1]!.replace(/\.git$/i, ""),
+  };
+}
+
+export function extractAzureWorkItemRefs(text: string): AzureWorkItemRef[] {
+  const refs = new Map<string, AzureWorkItemRef>();
+
+  for (const match of text.matchAll(/\bAB#(\d+)\b/gi)) {
+    const id = Number(match[1]);
+    refs.set(`ab-${id}`, { id });
+  }
+
+  for (const match of text.matchAll(/https:\/\/dev\.azure\.com\/([^/\s]+)\/([^/\s]+)\/_workitems\/edit\/(\d+)/gi)) {
+    const organization = decodeURIComponent(match[1]!);
+    const project = decodeURIComponent(match[2]!);
+    const id = Number(match[3]!);
+    refs.set(`url-${organization}-${project}-${id}`, { id, organization, project });
+  }
+
+  for (const match of text.matchAll(/https:\/\/[^/\s]+\.visualstudio\.com\/([^/\s]+)\/_workitems\/edit\/(\d+)/gi)) {
+    const organization = decodeURIComponent(match[0].split("//")[1]!.split(".")[0]!);
+    const project = decodeURIComponent(match[1]!);
+    const id = Number(match[2]!);
+    refs.set(`vs-${organization}-${project}-${id}`, { id, organization, project });
+  }
+
+  return [...refs.values()].sort((left, right) => left.id - right.id);
+}
+
+function resolveAzureScope(ref: AzureWorkItemRef, defaults: Partial<AzureScope>): ResolvedWorkItemRef {
+  const organization = ref.organization ?? defaults.organization;
+  const project = ref.project ?? defaults.project;
+
+  if (!organization || !project) {
+    throw new Error(
+      `Work item ${ref.id} was referenced without a full Azure DevOps URL. Provide both Azure organization and Azure project to resolve AB# work item references.`,
+    );
+  }
+
+  return {
+    id: ref.id,
+    organization,
+    project,
+  };
+}
+
+function buildGitHubHeaders(token?: string): HeadersInit {
+  return {
+    Accept: "application/vnd.github+json",
+    "User-Agent": "release-notes-generator",
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+}
+
+async function fetchJson<T>(url: string, init: RequestInit, serviceName: string): Promise<T> {
+  const response = await fetch(url, init);
+
+  if (!response.ok) {
+    const body = await response.text();
+    throw new Error(`${serviceName} request failed (${response.status} ${response.statusText}): ${body}`);
+  }
+
+  return (await response.json()) as T;
+}
+
+async function fetchCompareCommits(owner: string, repo: string, fromTag: string, toTag: string, githubToken?: string) {
+  const commits: GitHubCompareCommit[] = [];
+  const perPage = 100;
+  let page = 1;
+  let totalCommits = 0;
+
+  while (true) {
+    const compareUrl = new URL(`${GITHUB_API_BASE_URL}/repos/${owner}/${repo}/compare/${encodeURIComponent(fromTag)}...${encodeURIComponent(toTag)}`);
+    compareUrl.searchParams.set("page", String(page));
+    compareUrl.searchParams.set("per_page", String(perPage));
+
+    const result = await fetchJson<GitHubCompareResponse>(
+      compareUrl.toString(),
+      { headers: buildGitHubHeaders(githubToken) },
+      "GitHub compare",
+    );
+
+    totalCommits = result.total_commits;
+    commits.push(...result.commits);
+
+    if (result.commits.length < perPage || commits.length >= totalCommits) {
+      break;
+    }
+
+    page += 1;
+  }
+
+  return [...new Map(commits.map((commit) => [commit.sha, commit])).values()];
+}
+
+async function mapWithConcurrency<TInput, TOutput>(
+  items: TInput[],
+  mapper: (item: TInput) => Promise<TOutput>,
+  concurrency = MAX_CONCURRENCY,
+): Promise<TOutput[]> {
+  const results: TOutput[] = new Array(items.length);
+  let nextIndex = 0;
+
+  async function worker() {
+    while (true) {
+      const currentIndex = nextIndex;
+      nextIndex += 1;
+
+      if (currentIndex >= items.length) {
+        return;
+      }
+
+      results[currentIndex] = await mapper(items[currentIndex]!);
+    }
+  }
+
+  const workers = Array.from({ length: Math.min(concurrency, items.length) }, () => worker());
+  await Promise.all(workers);
+  return results;
+}
+
+async function fetchPullRequestsForCommit(owner: string, repo: string, sha: string, githubToken?: string): Promise<PullRequestSummary[]> {
+  const url = `${GITHUB_API_BASE_URL}/repos/${owner}/${repo}/commits/${sha}/pulls`;
+  const pullRequests = await fetchJson<GitHubPullRequestResponse[]>(
+    url,
+    { headers: buildGitHubHeaders(githubToken) },
+    "GitHub commit pulls",
+  );
+
+  return pullRequests
+    .filter((pullRequest) => pullRequest.merged_at)
+    .map((pullRequest) => ({
+      number: pullRequest.number,
+      title: pullRequest.title,
+      url: pullRequest.html_url,
+      mergedAt: pullRequest.merged_at!,
+      body: pullRequest.body ?? "",
+    }));
+}
+
+async function collectMergedPullRequests(owner: string, repo: string, fromTag: string, toTag: string, githubToken?: string) {
+  const commits = await fetchCompareCommits(owner, repo, fromTag, toTag, githubToken);
+  const commitPullRequests = await mapWithConcurrency(commits, async (commit) =>
+    fetchPullRequestsForCommit(owner, repo, commit.sha, githubToken),
+  );
+
+  const uniquePullRequests = new Map<number, PullRequestSummary>();
+  for (const pullRequests of commitPullRequests) {
+    for (const pullRequest of pullRequests) {
+      uniquePullRequests.set(pullRequest.number, pullRequest);
+    }
+  }
+
+  return [...uniquePullRequests.values()].sort((left, right) => left.mergedAt.localeCompare(right.mergedAt));
+}
+
+function buildAzureHeaders(azurePat: string): HeadersInit {
+  return {
+    Accept: "application/json",
+    Authorization: `Basic ${Buffer.from(`:${azurePat}`).toString("base64")}`,
+  };
+}
+
+function chunk<T>(items: T[], size: number): T[][] {
+  const output: T[][] = [];
+  for (let index = 0; index < items.length; index += size) {
+    output.push(items.slice(index, index + size));
+  }
+  return output;
+}
+
+function buildAzureWorkItemUrl(scope: AzureScope, id: number) {
+  return `https://dev.azure.com/${encodeURIComponent(scope.organization)}/${encodeURIComponent(scope.project)}/_workitems/edit/${id}`;
+}
+
+async function fetchAzureWorkItems(scope: AzureScope, ids: number[], azurePat: string): Promise<WorkItemDetails[]> {
+  const batches = chunk(ids, AZURE_BATCH_SIZE);
+  const results = await Promise.all(
+    batches.map(async (batch) => {
+      const url = new URL(
+        `https://dev.azure.com/${encodeURIComponent(scope.organization)}/${encodeURIComponent(scope.project)}/_apis/wit/workitems`,
+      );
+      url.searchParams.set("ids", batch.join(","));
+      url.searchParams.set("fields", "System.Id,System.Title,System.WorkItemType,System.State");
+      url.searchParams.set("api-version", "7.1");
+
+      const response = await fetchJson<AzureWorkItemsResponse>(
+        url.toString(),
+        { headers: buildAzureHeaders(azurePat) },
+        "Azure DevOps work items",
+      );
+
+      return response.value.map((item) => ({
+        id: item.id,
+        organization: scope.organization,
+        project: scope.project,
+        title: item.fields["System.Title"] ?? `Work item ${item.id}`,
+        type: item.fields["System.WorkItemType"] ?? "Unknown",
+        state: item.fields["System.State"] ?? "Unknown",
+        url: buildAzureWorkItemUrl(scope, item.id),
+      }));
+    }),
+  );
+
+  return results.flat().sort((left, right) => left.id - right.id);
+}
+
+export function renderMarkdown(params: {
+  owner: string;
+  repo: string;
+  fromTag: string;
+  toTag: string;
+  workItems: WorkItemWithPullRequests[];
+  unlinkedPullRequests: PullRequestSummary[];
+}): string {
+  const uniquePullRequestCount = new Set([
+    ...params.unlinkedPullRequests.map((pullRequest) => pullRequest.number),
+    ...params.workItems.flatMap((workItem) => workItem.pullRequests.map((pullRequest) => pullRequest.number)),
+  ]).size;
+
+  const sections = new Map<string, WorkItemWithPullRequests[]>();
+  for (const workItem of params.workItems) {
+    const items = sections.get(workItem.type) ?? [];
+    items.push(workItem);
+    sections.set(workItem.type, items);
+  }
+
+  const lines = [
+    `# ${params.toTag} Release Notes`,
+    "",
+    `- Repository: [${params.owner}/${params.repo}](https://github.com/${params.owner}/${params.repo})`,
+    `- Tag range: \`${params.fromTag}\` -> \`${params.toTag}\``,
+    `- Generated: ${new Date().toISOString()}`,
+    "",
+    "## Summary",
+    `- Merged pull requests scanned: ${uniquePullRequestCount}`,
+    `- Unique linked work items: ${params.workItems.length}`,
+    `- Pull requests without linked work items: ${params.unlinkedPullRequests.length}`,
+    "",
+  ];
+
+  if (params.workItems.length === 0) {
+    lines.push("## No linked Azure DevOps work items found", "", "No merged pull requests in the selected tag range contained linked work items.", "");
+    return lines.join("\n");
+  }
+
+  for (const [type, workItems] of [...sections.entries()].sort(([left], [right]) => left.localeCompare(right))) {
+    lines.push(`## ${type}`, "");
+    for (const workItem of [...workItems].sort((left, right) => left.id - right.id)) {
+      const pullRequestLinks = workItem.pullRequests
+        .map((pullRequest) => `[#${pullRequest.number}](${pullRequest.url})`)
+        .join(", ");
+      lines.push(`- [${workItem.id}](${workItem.url}) ${workItem.title} _(State: ${workItem.state}; PRs: ${pullRequestLinks})_`);
+    }
+    lines.push("");
+  }
+
+  if (params.unlinkedPullRequests.length > 0) {
+    lines.push("## Pull requests without linked work items", "");
+    for (const pullRequest of params.unlinkedPullRequests) {
+      lines.push(`- [#${pullRequest.number}](${pullRequest.url}) ${pullRequest.title}`);
+    }
+    lines.push("");
+  }
+
+  return lines.join("\n");
+}
+
+export async function generateReleaseNotes(input: GenerateReleaseNotesInput): Promise<GenerateReleaseNotesResult> {
+  if (!input.repoUrl.trim()) {
+    throw new Error("Repository URL is required.");
+  }
+  if (!input.fromTag.trim()) {
+    throw new Error("From tag is required.");
+  }
+  if (!input.toTag.trim()) {
+    throw new Error("To tag is required.");
+  }
+
+  const { owner, repo } = normalizeRepoUrl(input.repoUrl);
+  const pullRequests = await collectMergedPullRequests(owner, repo, input.fromTag.trim(), input.toTag.trim(), input.githubToken?.trim() || undefined);
+  const defaultAzureScope: Partial<AzureScope> = {};
+
+  if (input.azureOrganization?.trim()) {
+    defaultAzureScope.organization = input.azureOrganization.trim();
+  }
+  if (input.azureProject?.trim()) {
+    defaultAzureScope.project = input.azureProject.trim();
+  }
+
+  const workItemMap = new Map<string, { ref: ResolvedWorkItemRef; pullRequests: PullRequestSummary[] }>();
+  const unlinkedPullRequests: PullRequestSummary[] = [];
+
+  for (const pullRequest of pullRequests) {
+    const refs = extractAzureWorkItemRefs(pullRequest.body);
+    if (refs.length === 0) {
+      unlinkedPullRequests.push(pullRequest);
+      continue;
+    }
+
+    for (const ref of refs) {
+      const resolvedRef = resolveAzureScope(ref, defaultAzureScope);
+      const key = `${resolvedRef.organization}/${resolvedRef.project}/${resolvedRef.id}`;
+      const entry = workItemMap.get(key) ?? { ref: resolvedRef, pullRequests: [] };
+      entry.pullRequests.push(pullRequest);
+      workItemMap.set(key, entry);
+    }
+  }
+
+  if (workItemMap.size > 0 && !input.azurePat?.trim()) {
+    throw new Error("Azure DevOps PAT is required to fetch linked work item details.");
+  }
+
+  const refsByScope = new Map<string, ResolvedWorkItemRef[]>();
+  for (const entry of workItemMap.values()) {
+    const scopeKey = `${entry.ref.organization}/${entry.ref.project}`;
+    const refs = refsByScope.get(scopeKey) ?? [];
+    refs.push(entry.ref);
+    refsByScope.set(scopeKey, refs);
+  }
+
+  const resolvedWorkItems: WorkItemWithPullRequests[] = [];
+  for (const [scopeKey, refs] of refsByScope.entries()) {
+    const [organization, project] = scopeKey.split("/");
+    if (!organization || !project) {
+      throw new Error(`Invalid Azure scope: ${scopeKey}`);
+    }
+    const workItems = await fetchAzureWorkItems(
+      { organization, project },
+      [...new Set(refs.map((ref) => ref.id))],
+      input.azurePat!.trim(),
+    );
+
+    for (const workItem of workItems) {
+      const key = `${workItem.organization}/${workItem.project}/${workItem.id}`;
+      const related = workItemMap.get(key);
+      if (!related) {
+        continue;
+      }
+
+      resolvedWorkItems.push({
+        ...workItem,
+        pullRequests: related.pullRequests.sort((left, right) => left.number - right.number),
+      });
+    }
+  }
+
+  const markdown = renderMarkdown({
+    owner,
+    repo,
+    fromTag: input.fromTag.trim(),
+    toTag: input.toTag.trim(),
+    workItems: resolvedWorkItems.sort((left, right) => {
+      const typeCompare = left.type.localeCompare(right.type);
+      return typeCompare !== 0 ? typeCompare : left.id - right.id;
+    }),
+    unlinkedPullRequests,
+  });
+
+  return {
+    markdown,
+    summary: {
+      repo: `${owner}/${repo}`,
+      fromTag: input.fromTag.trim(),
+      toTag: input.toTag.trim(),
+      pullRequestCount: pullRequests.length,
+      pullRequestsWithWorkItems: pullRequests.length - unlinkedPullRequests.length,
+      workItemCount: resolvedWorkItems.length,
+      unlinkedPullRequestCount: unlinkedPullRequests.length,
+    },
+  };
+}
