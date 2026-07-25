@@ -34,6 +34,12 @@ interface AzureWorkItemsResponse {
   }>;
 }
 
+interface Compare404Diagnosis {
+  repoAccessible: boolean;
+  fromRefExists: boolean;
+  toRefExists: boolean;
+}
+
 const GITHUB_API_BASE_URL = "https://api.github.com";
 const MAX_CONCURRENCY = 8;
 const AZURE_BATCH_SIZE = 100;
@@ -141,6 +147,68 @@ async function fetchJson<T>(url: string, init: RequestInit, serviceName: string)
   return (await response.json()) as T;
 }
 
+async function probeGitHubUrl(url: string, headers: HeadersInit): Promise<boolean> {
+  const response = await fetch(url, { headers });
+  return response.ok;
+}
+
+async function diagnoseCompare404(
+  owner: string,
+  repo: string,
+  fromTag: string,
+  toTag: string,
+  githubToken?: string,
+): Promise<Compare404Diagnosis> {
+  const headers = buildGitHubHeaders(githubToken);
+  const baseRepoUrl = `${GITHUB_API_BASE_URL}/repos/${owner}/${repo}`;
+  const repoAccessible = await probeGitHubUrl(baseRepoUrl, headers);
+
+  if (!repoAccessible) {
+    return {
+      repoAccessible: false,
+      fromRefExists: false,
+      toRefExists: false,
+    };
+  }
+
+  const fromRefExists = await probeGitHubUrl(`${baseRepoUrl}/commits/${encodeURIComponent(fromTag)}`, headers);
+  const toRefExists = await probeGitHubUrl(`${baseRepoUrl}/commits/${encodeURIComponent(toTag)}`, headers);
+
+  return {
+    repoAccessible,
+    fromRefExists,
+    toRefExists,
+  };
+}
+
+function buildCompare404Message(
+  owner: string,
+  repo: string,
+  fromTag: string,
+  toTag: string,
+  diagnosis: Compare404Diagnosis,
+): string {
+  const repoLabel = `${owner}/${repo}`;
+
+  if (!diagnosis.repoAccessible) {
+    return `Unable to access repository ${repoLabel}. Verify the repository exists and, if it is private, provide a GitHub token with read access.`;
+  }
+
+  if (!diagnosis.fromRefExists && !diagnosis.toRefExists) {
+    return `Neither ref was found in ${repoLabel}. Verify fromTag (${fromTag}) and toTag (${toTag}) are valid tags, branches, or commit SHAs in this repository.`;
+  }
+
+  if (!diagnosis.fromRefExists) {
+    return `fromTag (${fromTag}) was not found in ${repoLabel}. Use an existing tag, branch, or commit SHA.`;
+  }
+
+  if (!diagnosis.toRefExists) {
+    return `toTag (${toTag}) was not found in ${repoLabel}. Use an existing tag, branch, or commit SHA.`;
+  }
+
+  return `GitHub could not compare ${fromTag}...${toTag} in ${repoLabel}. Verify both refs are comparable in the same repository.`;
+}
+
 async function fetchCompareCommits(owner: string, repo: string, fromTag: string, toTag: string, githubToken?: string) {
   const commits: GitHubCompareCommit[] = [];
   const perPage = 100;
@@ -152,11 +220,22 @@ async function fetchCompareCommits(owner: string, repo: string, fromTag: string,
     compareUrl.searchParams.set("page", String(page));
     compareUrl.searchParams.set("per_page", String(perPage));
 
-    const result = await fetchJson<GitHubCompareResponse>(
-      compareUrl.toString(),
-      { headers: buildGitHubHeaders(githubToken) },
-      "GitHub compare",
-    );
+    let result: GitHubCompareResponse;
+
+    try {
+      result = await fetchJson<GitHubCompareResponse>(
+        compareUrl.toString(),
+        { headers: buildGitHubHeaders(githubToken) },
+        "GitHub compare",
+      );
+    } catch (error) {
+      if (error instanceof Error && /GitHub compare request failed \(404 Not Found\)/.test(error.message)) {
+        const diagnosis = await diagnoseCompare404(owner, repo, fromTag, toTag, githubToken);
+        throw new Error(buildCompare404Message(owner, repo, fromTag, toTag, diagnosis));
+      }
+
+      throw error;
+    }
 
     totalCommits = result.total_commits;
     commits.push(...result.commits);
