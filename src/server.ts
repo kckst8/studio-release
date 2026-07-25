@@ -5,7 +5,7 @@ import path from "node:path";
 import { generateReleaseNotes } from "./generator.js";
 import { GenerateReleaseNotesInput } from "./types.js";
 
-const PORT = Number(process.env.PORT ?? 3000);
+const PORT = Number(process.env.PORT ?? 3001);
 const PUBLIC_DIR = path.resolve(process.cwd(), "public");
 
 const CONTENT_TYPES = new Map([
