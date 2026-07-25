@@ -1,9 +1,12 @@
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { config as loadDotEnv } from "dotenv";
 
 import { generateReleaseNotes } from "./generator.js";
 import { GenerateReleaseNotesInput } from "./types.js";
+
+loadDotEnv({ path: ".env.local" });
 
 const PORT = Number(process.env.PORT ?? 3001);
 const PUBLIC_DIR = path.resolve(process.cwd(), "public");
@@ -66,7 +69,18 @@ const server = createServer(async (request, response) => {
   if (request.method === "POST" && requestUrl.pathname === "/api/generate") {
     try {
       const payload = await readJsonBody<GenerateReleaseNotesInput>(request);
-      const result = await generateReleaseNotes(payload);
+      const input: GenerateReleaseNotesInput = { ...payload };
+      const githubToken = process.env.GITHUB_PAT?.trim();
+      const azurePat = process.env.ADO_PAT?.trim();
+
+      if (githubToken) {
+        input.githubToken = githubToken;
+      }
+      if (azurePat) {
+        input.azurePat = azurePat;
+      }
+
+      const result = await generateReleaseNotes(input);
       writeJson(response, 200, result);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unexpected error";
