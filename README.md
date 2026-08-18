@@ -41,8 +41,19 @@ pnpm run dev
 Then open:
 
 ```text
-http://localhost:3000
+http://localhost:3001
 ```
+
+Optional defaults and tokens can be placed in `.env` (or `.env.local`):
+
+```dotenv
+AZURE_ORGANIZATION=your-organization
+AZURE_PROJECT=your-project
+ADO_PAT=your-azure-devops-pat
+GITHUB_PAT=your-github-token
+```
+
+Values entered in the app take precedence over `AZURE_ORGANIZATION` and `AZURE_PROJECT`.
 
 ## Production-style run
 
