@@ -370,6 +370,12 @@ export function renderMarkdown(params: {
   workItems: WorkItemWithPullRequests[];
   unlinkedPullRequests: PullRequestSummary[];
 }): string {
+  const bulletPrefixByType: Record<string, string> = {
+    Bug: "🐛 ",
+    "Product Backlog Item": "➕ ",
+    Enhancement: "➕ ",
+    Feature: "✨ ",
+  };
   const uniquePullRequestCount = new Set([
     ...params.unlinkedPullRequests.map((pullRequest) => pullRequest.number),
     ...params.workItems.flatMap((workItem) => workItem.pullRequests.map((pullRequest) => pullRequest.number)),
@@ -408,7 +414,8 @@ export function renderMarkdown(params: {
       const pullRequestLinks = workItem.pullRequests
         .map((pullRequest) => `[#${pullRequest.number}](${pullRequest.url})`)
         .join(", ");
-      lines.push(`- [${workItem.id}](${workItem.url}) ${workItem.title} _(State: ${workItem.state}; PRs: ${pullRequestLinks})_`);
+      const bulletPrefix = bulletPrefixByType[workItem.type] ?? "";
+      lines.push(`- ${bulletPrefix}[${workItem.id}](${workItem.url}) ${workItem.title} _(State: ${workItem.state}; PRs: ${pullRequestLinks})_`);
     }
     lines.push("");
   }

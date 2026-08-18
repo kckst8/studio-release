@@ -88,7 +88,7 @@ test("renderMarkdown groups work items by type", () => {
   assert.match(markdown, /^# v1\.0\.1 Release Notes/m);
   assert.match(markdown, /^## Bug$/m);
   assert.match(markdown, /^## User Story$/m);
-  assert.match(markdown, /\[12\].*Fix startup issue/);
+  assert.match(markdown, /- 🐛 \[12\].*Fix startup issue/);
   assert.match(markdown, /\[#5\]\(https:\/\/github\.com\/iTwin\/studio\/pull\/5\)/);
 });
 
@@ -115,6 +115,31 @@ test("renderMarkdown labels Product Backlog Item sections as Enhancements", () =
 
   assert.match(markdown, /^## Enhancements$/m);
   assert.doesNotMatch(markdown, /^## Product Backlog Item$/m);
+  assert.match(markdown, /- ➕ \[34\].*Add report export/);
+});
+
+test("renderMarkdown adds a shiny prefix to Feature work items", () => {
+  const markdown = renderMarkdown({
+    owner: "iTwin",
+    repo: "studio",
+    fromTag: "v1.0.0",
+    toTag: "v1.0.1",
+    workItems: [
+      {
+        id: 56,
+        organization: "bentleycs",
+        project: "iModelTechnologies",
+        title: "Add a new workflow",
+        type: "Feature",
+        state: "Closed",
+        url: "https://dev.azure.com/bentleycs/iModelTechnologies/_workitems/edit/56",
+        pullRequests: [{ number: 9, title: "Add workflow", url: "https://github.com/iTwin/studio/pull/9", mergedAt: "2026-01-03T00:00:00Z", body: "" }],
+      },
+    ],
+    unlinkedPullRequests: [],
+  });
+
+  assert.match(markdown, /- ✨ \[56\].*Add a new workflow/);
 });
 
 test("renderMarkdown includes empty-work-items section and unlinked pull requests", () => {
