@@ -92,6 +92,31 @@ test("renderMarkdown groups work items by type", () => {
   assert.match(markdown, /\[#5\]\(https:\/\/github\.com\/iTwin\/studio\/pull\/5\)/);
 });
 
+test("renderMarkdown labels Product Backlog Item sections as Enhancements", () => {
+  const markdown = renderMarkdown({
+    owner: "iTwin",
+    repo: "studio",
+    fromTag: "v1.0.0",
+    toTag: "v1.0.1",
+    workItems: [
+      {
+        id: 34,
+        organization: "bentleycs",
+        project: "iModelTechnologies",
+        title: "Add report export",
+        type: "Product Backlog Item",
+        state: "Closed",
+        url: "https://dev.azure.com/bentleycs/iModelTechnologies/_workitems/edit/34",
+        pullRequests: [{ number: 8, title: "Add export", url: "https://github.com/iTwin/studio/pull/8", mergedAt: "2026-01-02T00:00:00Z", body: "" }],
+      },
+    ],
+    unlinkedPullRequests: [],
+  });
+
+  assert.match(markdown, /^## Enhancements$/m);
+  assert.doesNotMatch(markdown, /^## Product Backlog Item$/m);
+});
+
 test("renderMarkdown includes empty-work-items section and unlinked pull requests", () => {
   const markdown = renderMarkdown({
     owner: "iTwin",

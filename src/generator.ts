@@ -402,7 +402,8 @@ export function renderMarkdown(params: {
   }
 
   for (const [type, workItems] of [...sections.entries()].sort(([left], [right]) => left.localeCompare(right))) {
-    lines.push(`## ${type}`, "");
+    const heading = type === "Product Backlog Item" ? "Enhancements" : type;
+    lines.push(`## ${heading}`, "");
     for (const workItem of [...workItems].sort((left, right) => left.id - right.id)) {
       const pullRequestLinks = workItem.pullRequests
         .map((pullRequest) => `[#${pullRequest.number}](${pullRequest.url})`)
