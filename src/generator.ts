@@ -370,11 +370,21 @@ export function renderMarkdown(params: {
   workItems: WorkItemWithPullRequests[];
   unlinkedPullRequests: PullRequestSummary[];
 }): string {
+  const includedWorkItems = params.workItems.filter((workItem) => ["Product Backlog Item", "Bug", "Feature"].includes(workItem.type));
   const bulletPrefixByType: Record<string, string> = {
     Bug: "🐛 ",
     "Product Backlog Item": "➕ ",
-    Enhancement: "➕ ",
     Feature: "✨ ",
+  };
+  const sectionOrder: Record<string, number> = {
+    Feature: 1,
+    "Product Backlog Item": 2,
+    Bug: 3,
+  };
+  const sectionHeadingByType: Record<string, string> = {
+    Feature: "Features",
+    "Product Backlog Item": "Enhancements",
+    Bug: "Bugs",
   };
   const uniquePullRequestCount = new Set([
     ...params.unlinkedPullRequests.map((pullRequest) => pullRequest.number),
@@ -382,7 +392,7 @@ export function renderMarkdown(params: {
   ]).size;
 
   const sections = new Map<string, WorkItemWithPullRequests[]>();
-  for (const workItem of params.workItems) {
+  for (const workItem of includedWorkItems) {
     const items = sections.get(workItem.type) ?? [];
     items.push(workItem);
     sections.set(workItem.type, items);
@@ -397,18 +407,18 @@ export function renderMarkdown(params: {
     "",
     "## Summary",
     `- Merged pull requests scanned: ${uniquePullRequestCount}`,
-    `- Unique linked work items: ${params.workItems.length}`,
+    `- Unique linked work items: ${includedWorkItems.length}`,
     `- Pull requests without linked work items: ${params.unlinkedPullRequests.length}`,
     "",
   ];
 
-  if (params.workItems.length === 0) {
+  if (includedWorkItems.length === 0) {
     lines.push("## No linked Azure DevOps work items found", "", "No merged pull requests in the selected tag range contained linked work items.", "");
     return lines.join("\n");
   }
 
-  for (const [type, workItems] of [...sections.entries()].sort(([left], [right]) => left.localeCompare(right))) {
-    const heading = type === "Product Backlog Item" ? "Enhancements" : type;
+  for (const [type, workItems] of [...sections.entries()].sort(([left], [right]) => (sectionOrder[left] ?? Number.MAX_SAFE_INTEGER) - (sectionOrder[right] ?? Number.MAX_SAFE_INTEGER))) {
+    const heading = sectionHeadingByType[type] ?? type;
     lines.push(`## ${heading}`, "");
     for (const workItem of [...workItems].sort((left, right) => left.id - right.id)) {
       const pullRequestLinks = workItem.pullRequests
@@ -416,14 +426,6 @@ export function renderMarkdown(params: {
         .join(", ");
       const bulletPrefix = bulletPrefixByType[workItem.type] ?? "";
       lines.push(`- ${bulletPrefix}[${workItem.id}](${workItem.url}) ${workItem.title} _(State: ${workItem.state}; PRs: ${pullRequestLinks})_`);
-    }
-    lines.push("");
-  }
-
-  if (params.unlinkedPullRequests.length > 0) {
-    lines.push("## Pull requests without linked work items", "");
-    for (const pullRequest of params.unlinkedPullRequests) {
-      lines.push(`- [#${pullRequest.number}](${pullRequest.url}) ${pullRequest.title}`);
     }
     lines.push("");
   }
@@ -510,12 +512,13 @@ export async function generateReleaseNotes(input: GenerateReleaseNotesInput): Pr
     }
   }
 
+  const includedWorkItems = resolvedWorkItems.filter((workItem) => ["Product Backlog Item", "Bug", "Feature"].includes(workItem.type));
   const markdown = renderMarkdown({
     owner,
     repo,
     fromTag: input.fromTag.trim(),
     toTag: input.toTag.trim(),
-    workItems: resolvedWorkItems.sort((left, right) => {
+    workItems: includedWorkItems.sort((left, right) => {
       const typeCompare = left.type.localeCompare(right.type);
       return typeCompare !== 0 ? typeCompare : left.id - right.id;
     }),
@@ -530,7 +533,7 @@ export async function generateReleaseNotes(input: GenerateReleaseNotesInput): Pr
       toTag: input.toTag.trim(),
       pullRequestCount: pullRequests.length,
       pullRequestsWithWorkItems: pullRequests.length - unlinkedPullRequests.length,
-      workItemCount: resolvedWorkItems.length,
+      workItemCount: includedWorkItems.length,
       unlinkedPullRequestCount: unlinkedPullRequests.length,
     },
   };

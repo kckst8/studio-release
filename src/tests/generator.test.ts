@@ -76,20 +76,60 @@ test("renderMarkdown groups work items by type", () => {
         organization: "bentleycs",
         project: "iModelTechnologies",
         title: "Add report export",
-        type: "User Story",
+        type: "Feature",
         state: "Closed",
         url: "https://dev.azure.com/bentleycs/iModelTechnologies/_workitems/edit/34",
         pullRequests: [{ number: 8, title: "Add export", url: "https://github.com/iTwin/studio/pull/8", mergedAt: "2026-01-02T00:00:00Z", body: "" }],
+      },
+      {
+        id: 56,
+        organization: "bentleycs",
+        project: "iModelTechnologies",
+        title: "Improve report export",
+        type: "Product Backlog Item",
+        state: "Closed",
+        url: "https://dev.azure.com/bentleycs/iModelTechnologies/_workitems/edit/56",
+        pullRequests: [{ number: 9, title: "Improve export", url: "https://github.com/iTwin/studio/pull/9", mergedAt: "2026-01-03T00:00:00Z", body: "" }],
       },
     ],
     unlinkedPullRequests: [],
   });
 
   assert.match(markdown, /^# v1\.0\.1 Release Notes/m);
-  assert.match(markdown, /^## Bug$/m);
-  assert.match(markdown, /^## User Story$/m);
+  assert.match(markdown, /^## Bugs$/m);
+  assert.match(markdown, /^## Features$/m);
+  assert.match(markdown, /^## Enhancements$/m);
+  assert.ok(markdown.indexOf("## Features") < markdown.indexOf("## Enhancements"));
+  assert.ok(markdown.indexOf("## Enhancements") < markdown.indexOf("## Bugs"));
   assert.match(markdown, /- 🐛 \[12\].*Fix startup issue/);
+  assert.match(markdown, /- ✨ \[34\].*Add report export/);
+  assert.match(markdown, /- ➕ \[56\].*Improve report export/);
   assert.match(markdown, /\[#5\]\(https:\/\/github\.com\/iTwin\/studio\/pull\/5\)/);
+});
+
+test("renderMarkdown ignores unsupported work item types", () => {
+  const markdown = renderMarkdown({
+    owner: "iTwin",
+    repo: "studio",
+    fromTag: "v1.0.0",
+    toTag: "v1.0.1",
+    workItems: [
+      {
+        id: 34,
+        organization: "bentleycs",
+        project: "iModelTechnologies",
+        title: "Write release documentation",
+        type: "User Story",
+        state: "Closed",
+        url: "https://dev.azure.com/bentleycs/iModelTechnologies/_workitems/edit/34",
+        pullRequests: [{ number: 8, title: "Write docs", url: "https://github.com/iTwin/studio/pull/8", mergedAt: "2026-01-02T00:00:00Z", body: "" }],
+      },
+    ],
+    unlinkedPullRequests: [],
+  });
+
+  assert.match(markdown, /^## No linked Azure DevOps work items found$/m);
+  assert.doesNotMatch(markdown, /Write release documentation/);
 });
 
 test("renderMarkdown labels Product Backlog Item sections as Enhancements", () => {
@@ -215,7 +255,7 @@ test("generateReleaseNotes builds markdown and summary from GitHub and Azure res
             id: 101,
             fields: {
               "System.Title": "Generate stable release notes",
-              "System.WorkItemType": "User Story",
+              "System.WorkItemType": "Product Backlog Item",
               "System.State": "Done",
             },
           },
@@ -240,7 +280,7 @@ test("generateReleaseNotes builds markdown and summary from GitHub and Azure res
     assert.equal(result.summary.pullRequestCount, 1);
     assert.equal(result.summary.workItemCount, 1);
     assert.equal(result.summary.unlinkedPullRequestCount, 0);
-    assert.match(result.markdown, /^## User Story$/m);
+    assert.match(result.markdown, /^## Enhancements$/m);
     assert.match(result.markdown, /\[101\]\(https:\/\/dev\.azure\.com\/bentleycs\/iModelTechnologies\/_workitems\/edit\/101\)/);
   } finally {
     restoreFetch();
