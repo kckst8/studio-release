@@ -77,7 +77,7 @@ test("renderMarkdown groups work items by type", () => {
         project: "iModelTechnologies",
         title: "Add report export",
         type: "Feature",
-        state: "Closed",
+        state: "Ready to Build",
         url: "https://dev.azure.com/bentleycs/iModelTechnologies/_workitems/edit/34",
         pullRequests: [{ number: 8, title: "Add export", url: "https://github.com/iTwin/studio/pull/8", mergedAt: "2026-01-02T00:00:00Z", body: "" }],
       },
@@ -87,7 +87,7 @@ test("renderMarkdown groups work items by type", () => {
         project: "iModelTechnologies",
         title: "Improve report export",
         type: "Product Backlog Item",
-        state: "Closed",
+        state: "Done",
         url: "https://dev.azure.com/bentleycs/iModelTechnologies/_workitems/edit/56",
         pullRequests: [{ number: 9, title: "Improve export", url: "https://github.com/iTwin/studio/pull/9", mergedAt: "2026-01-03T00:00:00Z", body: "" }],
       },
@@ -132,6 +132,41 @@ test("renderMarkdown ignores unsupported work item types", () => {
   assert.doesNotMatch(markdown, /Write release documentation/);
 });
 
+test("renderMarkdown ignores work items outside Ready to Build/Done states", () => {
+  const markdown = renderMarkdown({
+    owner: "iTwin",
+    repo: "studio",
+    fromTag: "v1.0.0",
+    toTag: "v1.0.1",
+    workItems: [
+      {
+        id: 34,
+        organization: "bentleycs",
+        project: "iModelTechnologies",
+        title: "Add report export",
+        type: "Feature",
+        state: "Closed",
+        url: "https://dev.azure.com/bentleycs/iModelTechnologies/_workitems/edit/34",
+        pullRequests: [{ number: 8, title: "Add export", url: "https://github.com/iTwin/studio/pull/8", mergedAt: "2026-01-02T00:00:00Z", body: "" }],
+      },
+      {
+        id: 56,
+        organization: "bentleycs",
+        project: "iModelTechnologies",
+        title: "Improve report export",
+        type: "Product Backlog Item",
+        state: "Ready to Build",
+        url: "https://dev.azure.com/bentleycs/iModelTechnologies/_workitems/edit/56",
+        pullRequests: [{ number: 9, title: "Improve export", url: "https://github.com/iTwin/studio/pull/9", mergedAt: "2026-01-03T00:00:00Z", body: "" }],
+      },
+    ],
+    unlinkedPullRequests: [],
+  });
+
+  assert.doesNotMatch(markdown, /Add report export/);
+  assert.match(markdown, /- ➕ \[56\].*Improve report export/);
+});
+
 test("renderMarkdown labels Product Backlog Item sections as Enhancements", () => {
   const markdown = renderMarkdown({
     owner: "iTwin",
@@ -145,7 +180,7 @@ test("renderMarkdown labels Product Backlog Item sections as Enhancements", () =
         project: "iModelTechnologies",
         title: "Add report export",
         type: "Product Backlog Item",
-        state: "Closed",
+        state: "Done",
         url: "https://dev.azure.com/bentleycs/iModelTechnologies/_workitems/edit/34",
         pullRequests: [{ number: 8, title: "Add export", url: "https://github.com/iTwin/studio/pull/8", mergedAt: "2026-01-02T00:00:00Z", body: "" }],
       },
@@ -171,7 +206,7 @@ test("renderMarkdown adds a shiny prefix to Feature work items", () => {
         project: "iModelTechnologies",
         title: "Add a new workflow",
         type: "Feature",
-        state: "Closed",
+        state: "Ready to Build",
         url: "https://dev.azure.com/bentleycs/iModelTechnologies/_workitems/edit/56",
         pullRequests: [{ number: 9, title: "Add workflow", url: "https://github.com/iTwin/studio/pull/9", mergedAt: "2026-01-03T00:00:00Z", body: "" }],
       },

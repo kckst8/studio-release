@@ -42,6 +42,8 @@ interface Compare404Diagnosis {
 
 const GITHUB_API_BASE_URL = "https://api.github.com";
 const MAX_CONCURRENCY = 8;
+const INCLUDED_WORK_ITEM_TYPES = ["Product Backlog Item", "Bug", "Feature"];
+const INCLUDED_WORK_ITEM_STATES = ["Ready to Build", "Done"];
 const AZURE_BATCH_SIZE = 100;
 
 export function normalizeRepoUrl(input: string): RepoRef {
@@ -373,7 +375,9 @@ export function renderMarkdown(params: {
   workItems: WorkItemWithPullRequests[];
   unlinkedPullRequests: PullRequestSummary[];
 }): string {
-  const includedWorkItems = params.workItems.filter((workItem) => ["Product Backlog Item", "Bug", "Feature"].includes(workItem.type));
+  const includedWorkItems = params.workItems.filter(
+    (workItem) => INCLUDED_WORK_ITEM_TYPES.includes(workItem.type) && INCLUDED_WORK_ITEM_STATES.includes(workItem.state),
+  );
   const bulletPrefixByType: Record<string, string> = {
     Bug: "🐛 ",
     "Product Backlog Item": "➕ ",
@@ -512,7 +516,9 @@ export async function generateReleaseNotes(input: GenerateReleaseNotesInput): Pr
     }
   }
 
-  const includedWorkItems = resolvedWorkItems.filter((workItem) => ["Product Backlog Item", "Bug", "Feature"].includes(workItem.type));
+  const includedWorkItems = resolvedWorkItems.filter(
+    (workItem) => INCLUDED_WORK_ITEM_TYPES.includes(workItem.type) && INCLUDED_WORK_ITEM_STATES.includes(workItem.state),
+  );
   const markdown = renderMarkdown({
     owner,
     repo,
