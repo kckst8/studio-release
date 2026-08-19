@@ -1,7 +1,10 @@
+export type ReleaseType = "Prerelease" | "Production";
+
 export interface GenerateReleaseNotesInput {
   repoUrl: string;
   fromTag: string;
   toTag: string;
+  releaseType: ReleaseType;
   githubToken?: string;
   azureOrganization?: string;
   azureProject?: string;

@@ -34,11 +34,20 @@
           </label>
         </div>
 
+        <label>
+          <span>Release type</span>
+          <select id="releaseType" name="releaseType" required>
+            <option value="Prerelease">Prerelease</option>
+            <option value="Production">Production</option>
+          </select>
+        </label>
+
         <details>
           <summary>Optional Azure defaults</summary>
           <div class="details-body">
             <p>Credentials are loaded from environment variables: <strong>GITHUB_PAT</strong> and
-              <strong>ADO_PAT</strong>.</p>
+              <strong>ADO_PAT</strong>.
+            </p>
 
             <div class="grid">
               <label>

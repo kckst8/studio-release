@@ -4,6 +4,7 @@ import {
   GenerateReleaseNotesInput,
   GenerateReleaseNotesResult,
   PullRequestSummary,
+  ReleaseType,
   RepoRef,
   ResolvedWorkItemRef,
   WorkItemDetails,
@@ -44,6 +45,7 @@ const GITHUB_API_BASE_URL = "https://api.github.com";
 const MAX_CONCURRENCY = 8;
 const INCLUDED_WORK_ITEM_TYPES = ["Product Backlog Item", "Bug", "Feature"];
 const INCLUDED_WORK_ITEM_STATES = ["Ready to Build", "Done"];
+const RELEASE_TYPES: ReleaseType[] = ["Prerelease", "Production"];
 const AZURE_BATCH_SIZE = 100;
 
 export function normalizeRepoUrl(input: string): RepoRef {
@@ -372,6 +374,7 @@ export function renderMarkdown(params: {
   repo: string;
   fromTag: string;
   toTag: string;
+  releaseType: ReleaseType;
   workItems: WorkItemWithPullRequests[];
   unlinkedPullRequests: PullRequestSummary[];
 }): string {
@@ -405,17 +408,21 @@ export function renderMarkdown(params: {
     sections.set(workItem.type, items);
   }
 
+  const compareUrl = `https://github.com/${params.owner}/${params.repo}/compare/${params.fromTag}...${params.toTag}`;
+  const releaseDate = new Date().toISOString().slice(0, 10);
+
   const lines = [
-    `# ${params.toTag} Release Notes`,
+    // Style the <summary> itself (not a nested block element like <h2>) so the
+    // disclosure arrow stays inline with the heading text instead of on its own line.
+    "<details open>",
+    `<summary style="font-size: 1.5em; font-weight: 600;">Release Details</summary>`,
     "",
-    `- Repository: [${params.owner}/${params.repo}](https://github.com/${params.owner}/${params.repo})`,
-    `- Tag range: \`${params.fromTag}\` -> \`${params.toTag}\``,
-    `- Generated: ${new Date().toISOString()}`,
+    `- Release Type: ${params.releaseType}`,
+    `- Version: ${params.toTag.replace(/^v/i, "")}`,
+    `- Release Date: ${releaseDate}`,
+    `- [Commits](${compareUrl})`,
     "",
-    "## Summary",
-    `- Merged pull requests scanned: ${uniquePullRequestCount}`,
-    `- Unique linked work items: ${includedWorkItems.length}`,
-    `- Pull requests without linked work items: ${params.unlinkedPullRequests.length}`,
+    "</details>",
     "",
   ];
 
@@ -426,8 +433,6 @@ export function renderMarkdown(params: {
 
   for (const [type, workItems] of [...sections.entries()].sort(([left], [right]) => (sectionOrder[left] ?? Number.MAX_SAFE_INTEGER) - (sectionOrder[right] ?? Number.MAX_SAFE_INTEGER))) {
     const heading = sectionHeadingByType[type] ?? type;
-    // Style the <summary> itself (not a nested block element like <h2>) so the
-    // disclosure arrow stays inline with the heading text instead of on its own line.
     lines.push("<details open>", `<summary style="font-size: 1.5em; font-weight: 600;">${heading}</summary>`, "");
     for (const workItem of [...workItems].sort((left, right) => left.id - right.id)) {
       const pullRequestLinks = workItem.pullRequests
@@ -451,6 +456,9 @@ export async function generateReleaseNotes(input: GenerateReleaseNotesInput): Pr
   }
   if (!input.toTag.trim()) {
     throw new Error("To tag is required.");
+  }
+  if (!RELEASE_TYPES.includes(input.releaseType)) {
+    throw new Error(`Release type must be one of: ${RELEASE_TYPES.join(", ")}.`);
   }
 
   const { owner, repo } = normalizeRepoUrl(input.repoUrl);
@@ -526,6 +534,7 @@ export async function generateReleaseNotes(input: GenerateReleaseNotesInput): Pr
     repo,
     fromTag: input.fromTag.trim(),
     toTag: input.toTag.trim(),
+    releaseType: input.releaseType,
     workItems: includedWorkItems.sort((left, right) => {
       const typeCompare = left.type.localeCompare(right.type);
       return typeCompare !== 0 ? typeCompare : left.id - right.id;

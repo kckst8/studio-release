@@ -60,6 +60,7 @@ test("renderMarkdown groups work items by type", () => {
     repo: "studio",
     fromTag: "v1.0.0",
     toTag: "v1.0.1",
+    releaseType: "Production",
     workItems: [
       {
         id: 12,
@@ -95,7 +96,6 @@ test("renderMarkdown groups work items by type", () => {
     unlinkedPullRequests: [],
   });
 
-  assert.match(markdown, /^# v1\.0\.1 Release Notes/m);
   assert.match(markdown, /<summary[^>]*>Bugs<\/summary>/);
   assert.match(markdown, /<summary[^>]*>Features<\/summary>/);
   assert.match(markdown, /<summary[^>]*>Enhancements<\/summary>/);
@@ -107,12 +107,34 @@ test("renderMarkdown groups work items by type", () => {
   assert.match(markdown, /\[#5\]\(https:\/\/github\.com\/iTwin\/studio\/pull\/5\)/);
 });
 
+test("renderMarkdown includes release metadata header", () => {
+  const markdown = renderMarkdown({
+    owner: "iTwin",
+    repo: "studio",
+    fromTag: "v1.12.0",
+    toTag: "v1.12.1",
+    releaseType: "Production",
+    workItems: [],
+    unlinkedPullRequests: [],
+  });
+
+  assert.match(markdown, /<summary[^>]*>Release Details<\/summary>/);
+  assert.match(markdown, /^- Release Type: Production$/m);
+  assert.match(markdown, /^- Version: v1\.12\.1$/m);
+  assert.match(markdown, /^- Release Date: \d{4}-\d{2}-\d{2}$/m);
+  assert.match(
+    markdown,
+    /^- \[Commits\]\(https:\/\/github\.com\/iTwin\/studio\/compare\/v1\.12\.0\.\.\.v1\.12\.1\)$/m,
+  );
+});
+
 test("renderMarkdown ignores unsupported work item types", () => {
   const markdown = renderMarkdown({
     owner: "iTwin",
     repo: "studio",
     fromTag: "v1.0.0",
     toTag: "v1.0.1",
+    releaseType: "Prerelease",
     workItems: [
       {
         id: 34,
@@ -138,6 +160,7 @@ test("renderMarkdown ignores work items outside Ready to Build/Done states", () 
     repo: "studio",
     fromTag: "v1.0.0",
     toTag: "v1.0.1",
+    releaseType: "Prerelease",
     workItems: [
       {
         id: 34,
@@ -173,6 +196,7 @@ test("renderMarkdown labels Product Backlog Item sections as Enhancements", () =
     repo: "studio",
     fromTag: "v1.0.0",
     toTag: "v1.0.1",
+    releaseType: "Prerelease",
     workItems: [
       {
         id: 34,
@@ -199,6 +223,7 @@ test("renderMarkdown adds a shiny prefix to Feature work items", () => {
     repo: "studio",
     fromTag: "v1.0.0",
     toTag: "v1.0.1",
+    releaseType: "Prerelease",
     workItems: [
       {
         id: 56,
@@ -223,6 +248,7 @@ test("renderMarkdown includes empty-work-items section and unlinked pull request
     repo: "studio",
     fromTag: "v1.0.0",
     toTag: "v1.0.2",
+    releaseType: "Production",
     workItems: [],
     unlinkedPullRequests: [
       {
@@ -236,7 +262,6 @@ test("renderMarkdown includes empty-work-items section and unlinked pull request
   });
 
   assert.match(markdown, /^## No linked Azure DevOps work items found$/m);
-  assert.match(markdown, /^- Pull requests without linked work items: 1$/m);
 });
 
 function mockJsonResponse(status: number, jsonBody: unknown) {
@@ -307,6 +332,7 @@ test("generateReleaseNotes builds markdown and summary from GitHub and Azure res
       repoUrl: "iTwin/studio",
       fromTag: "v1.0.0",
       toTag: "v1.0.1",
+      releaseType: "Prerelease",
       azureOrganization: "bentleycs",
       azureProject: "iModelTechnologies",
       azurePat: "test-pat",
@@ -380,6 +406,7 @@ test("generateReleaseNotes renders a work item once even when multiple pull requ
       repoUrl: "iTwin/studio",
       fromTag: "v1.0.0",
       toTag: "v1.0.1",
+      releaseType: "Prerelease",
       azureOrganization: "bentleycs",
       azureProject: "iModelTechnologies",
       azurePat: "test-pat",
@@ -424,6 +451,7 @@ test("generateReleaseNotes fails when AB references are present without Azure sc
         repoUrl: "iTwin/studio",
         fromTag: "v1.0.0",
         toTag: "v1.0.1",
+        releaseType: "Prerelease",
       }),
       /Provide both Azure organization and Azure project/,
     );
@@ -462,6 +490,7 @@ test("generateReleaseNotes fails when linked work items exist but Azure PAT is m
         repoUrl: "iTwin/studio",
         fromTag: "v1.0.0",
         toTag: "v1.0.1",
+        releaseType: "Prerelease",
       }),
       /Azure DevOps PAT is required/,
     );

@@ -7,7 +7,7 @@ const downloadButton = document.querySelector("#downloadButton");
 
 const STORAGE_KEY = "release-notes-generator";
 
-const persistedFields = ["repoUrl", "fromTag", "toTag", "azureOrganization", "azureProject"];
+const persistedFields = ["repoUrl", "fromTag", "toTag", "releaseType", "azureOrganization", "azureProject"];
 
 function loadSavedValues() {
   const raw = localStorage.getItem(STORAGE_KEY);
