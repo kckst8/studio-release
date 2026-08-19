@@ -344,7 +344,7 @@ test("renderMarkdown reports when Platform Versions could not be loaded", () => 
   assert.match(markdown, /_Unable to load platform versions: GitHub hoist-versions\.json request failed/);
 });
 
-
+test("renderMarkdown includes empty-work-items section and unlinked pull requests", () => {
   const markdown = renderMarkdown({
     owner: "iTwin",
     repo: "studio",
