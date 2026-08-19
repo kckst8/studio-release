@@ -448,7 +448,7 @@ export function renderMarkdown(params: {
         .map((pullRequest) => `[#${pullRequest.number}](${pullRequest.url})`)
         .join(", ");
       const bulletPrefix = bulletPrefixByType[workItem.type] ?? "";
-      lines.push(`- ${bulletPrefix}[${workItem.id}](${workItem.url}) ${workItem.title} _(State: ${workItem.state}; PRs: ${pullRequestLinks})_`);
+      lines.push(`- ${bulletPrefix}[${workItem.id}](${workItem.url}) ${workItem.title} _(PRs: ${pullRequestLinks})_`);
     }
     lines.push("", "</details>", "");
   }
