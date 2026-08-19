@@ -96,11 +96,11 @@ test("renderMarkdown groups work items by type", () => {
   });
 
   assert.match(markdown, /^# v1\.0\.1 Release Notes/m);
-  assert.match(markdown, /^## Bugs$/m);
-  assert.match(markdown, /^## Features$/m);
-  assert.match(markdown, /^## Enhancements$/m);
-  assert.ok(markdown.indexOf("## Features") < markdown.indexOf("## Enhancements"));
-  assert.ok(markdown.indexOf("## Enhancements") < markdown.indexOf("## Bugs"));
+  assert.match(markdown, /<summary[^>]*>Bugs<\/summary>/);
+  assert.match(markdown, /<summary[^>]*>Features<\/summary>/);
+  assert.match(markdown, /<summary[^>]*>Enhancements<\/summary>/);
+  assert.ok(markdown.indexOf(">Features</summary>") < markdown.indexOf(">Enhancements</summary>"));
+  assert.ok(markdown.indexOf(">Enhancements</summary>") < markdown.indexOf(">Bugs</summary>"));
   assert.match(markdown, /- 🐛 \[12\].*Fix startup issue/);
   assert.match(markdown, /- ✨ \[34\].*Add report export/);
   assert.match(markdown, /- ➕ \[56\].*Improve report export/);
@@ -188,8 +188,8 @@ test("renderMarkdown labels Product Backlog Item sections as Enhancements", () =
     unlinkedPullRequests: [],
   });
 
-  assert.match(markdown, /^## Enhancements$/m);
-  assert.doesNotMatch(markdown, /^## Product Backlog Item$/m);
+  assert.match(markdown, /<summary[^>]*>Enhancements<\/summary>/);
+  assert.doesNotMatch(markdown, /<summary[^>]*>Product Backlog Item<\/summary>/);
   assert.match(markdown, /- ➕ \[34\].*Add report export/);
 });
 
@@ -316,7 +316,7 @@ test("generateReleaseNotes builds markdown and summary from GitHub and Azure res
     assert.equal(result.summary.pullRequestCount, 1);
     assert.equal(result.summary.workItemCount, 1);
     assert.equal(result.summary.unlinkedPullRequestCount, 0);
-    assert.match(result.markdown, /^## Enhancements$/m);
+    assert.match(result.markdown, /<summary[^>]*>Enhancements<\/summary>/);
     assert.match(result.markdown, /\[101\]\(https:\/\/dev\.azure\.com\/bentleycs\/iModelTechnologies\/_workitems\/edit\/101\)/);
   } finally {
     restoreFetch();

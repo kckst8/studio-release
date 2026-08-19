@@ -426,7 +426,9 @@ export function renderMarkdown(params: {
 
   for (const [type, workItems] of [...sections.entries()].sort(([left], [right]) => (sectionOrder[left] ?? Number.MAX_SAFE_INTEGER) - (sectionOrder[right] ?? Number.MAX_SAFE_INTEGER))) {
     const heading = sectionHeadingByType[type] ?? type;
-    lines.push(`## ${heading}`, "");
+    // Style the <summary> itself (not a nested block element like <h2>) so the
+    // disclosure arrow stays inline with the heading text instead of on its own line.
+    lines.push("<details open>", `<summary style="font-size: 1.5em; font-weight: 600;">${heading}</summary>`, "");
     for (const workItem of [...workItems].sort((left, right) => left.id - right.id)) {
       const pullRequestLinks = workItem.pullRequests
         .map((pullRequest) => `[#${pullRequest.number}](${pullRequest.url})`)
@@ -434,7 +436,7 @@ export function renderMarkdown(params: {
       const bulletPrefix = bulletPrefixByType[workItem.type] ?? "";
       lines.push(`- ${bulletPrefix}[${workItem.id}](${workItem.url}) ${workItem.title} _(State: ${workItem.state}; PRs: ${pullRequestLinks})_`);
     }
-    lines.push("");
+    lines.push("", "</details>", "");
   }
 
   return lines.join("\n");
