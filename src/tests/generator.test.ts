@@ -248,7 +248,7 @@ test("generateReleaseNotes builds markdown and summary from GitHub and Azure res
       ]);
     }
 
-    if (url.pathname === "/bentleycs/iModelTechnologies/_apis/wit/workitems") {
+    if (url.pathname === "/bentleycs/_apis/wit/workitems") {
       return mockJsonResponse(200, {
         value: [
           {
@@ -257,6 +257,7 @@ test("generateReleaseNotes builds markdown and summary from GitHub and Azure res
               "System.Title": "Generate stable release notes",
               "System.WorkItemType": "Product Backlog Item",
               "System.State": "Done",
+              "System.TeamProject": "iModelTechnologies",
             },
           },
         ],
@@ -282,6 +283,77 @@ test("generateReleaseNotes builds markdown and summary from GitHub and Azure res
     assert.equal(result.summary.unlinkedPullRequestCount, 0);
     assert.match(result.markdown, /^## Enhancements$/m);
     assert.match(result.markdown, /\[101\]\(https:\/\/dev\.azure\.com\/bentleycs\/iModelTechnologies\/_workitems\/edit\/101\)/);
+  } finally {
+    restoreFetch();
+  }
+});
+
+test("generateReleaseNotes renders a work item once even when multiple pull requests reference it", async () => {
+  const restoreFetch = installFetchMock((url) => {
+    if (url.pathname === "/repos/iTwin/studio/compare/v1.0.0...v1.0.1") {
+      return mockJsonResponse(200, {
+        total_commits: 2,
+        commits: [{ sha: "abc123" }, { sha: "def456" }],
+      });
+    }
+
+    if (url.pathname === "/repos/iTwin/studio/commits/abc123/pulls") {
+      return mockJsonResponse(200, [
+        {
+          number: 42,
+          title: "Wire new release note endpoint",
+          html_url: "https://github.com/iTwin/studio/pull/42",
+          merged_at: "2026-07-01T12:00:00Z",
+          body: "Implements AB#101",
+        },
+      ]);
+    }
+
+    if (url.pathname === "/repos/iTwin/studio/commits/def456/pulls") {
+      return mockJsonResponse(200, [
+        {
+          number: 43,
+          title: "Follow-up fix",
+          html_url: "https://github.com/iTwin/studio/pull/43",
+          merged_at: "2026-07-02T12:00:00Z",
+          body: "Also related to https://dev.azure.com/BentleyCS/iModelTechnologies/_workitems/edit/101",
+        },
+      ]);
+    }
+
+    if (url.pathname === "/bentleycs/_apis/wit/workitems") {
+      return mockJsonResponse(200, {
+        value: [
+          {
+            id: 101,
+            fields: {
+              "System.Title": "Generate stable release notes",
+              "System.WorkItemType": "Product Backlog Item",
+              "System.State": "Done",
+              "System.TeamProject": "iModelTechnologies",
+            },
+          },
+        ],
+      });
+    }
+
+    throw new Error(`Unexpected URL in fetch mock: ${url.toString()}`);
+  });
+
+  try {
+    const result = await generateReleaseNotes({
+      repoUrl: "iTwin/studio",
+      fromTag: "v1.0.0",
+      toTag: "v1.0.1",
+      azureOrganization: "bentleycs",
+      azureProject: "iModelTechnologies",
+      azurePat: "test-pat",
+    });
+
+    assert.equal(result.summary.workItemCount, 1);
+    const occurrences = result.markdown.match(/\[101\]/g) ?? [];
+    assert.equal(occurrences.length, 1);
+    assert.match(result.markdown, /PRs: \[#42\].*, \[#43\]/);
   } finally {
     restoreFetch();
   }

@@ -330,15 +330,15 @@ function buildAzureWorkItemUrl(scope: AzureScope, id: number) {
   return `https://dev.azure.com/${encodeURIComponent(scope.organization)}/${encodeURIComponent(scope.project)}/_workitems/edit/${id}`;
 }
 
-async function fetchAzureWorkItems(scope: AzureScope, ids: number[], azurePat: string): Promise<WorkItemDetails[]> {
+async function fetchAzureWorkItems(organization: string, ids: number[], azurePat: string): Promise<WorkItemDetails[]> {
   const batches = chunk(ids, AZURE_BATCH_SIZE);
   const results = await Promise.all(
     batches.map(async (batch) => {
-      const url = new URL(
-        `https://dev.azure.com/${encodeURIComponent(scope.organization)}/${encodeURIComponent(scope.project)}/_apis/wit/workitems`,
-      );
+      // Work item IDs are unique per organization, so query at the org level rather than
+      // per-project: the project segment in a referenced URL isn't authoritative identity.
+      const url = new URL(`https://dev.azure.com/${encodeURIComponent(organization)}/_apis/wit/workitems`);
       url.searchParams.set("ids", batch.join(","));
-      url.searchParams.set("fields", "System.Id,System.Title,System.WorkItemType,System.State");
+      url.searchParams.set("fields", "System.Id,System.Title,System.WorkItemType,System.State,System.TeamProject");
       url.searchParams.set("api-version", "7.1");
 
       const response = await fetchJson<AzureWorkItemsResponse>(
@@ -347,15 +347,18 @@ async function fetchAzureWorkItems(scope: AzureScope, ids: number[], azurePat: s
         "Azure DevOps work items",
       );
 
-      return response.value.map((item) => ({
-        id: item.id,
-        organization: scope.organization,
-        project: scope.project,
-        title: item.fields["System.Title"] ?? `Work item ${item.id}`,
-        type: item.fields["System.WorkItemType"] ?? "Unknown",
-        state: item.fields["System.State"] ?? "Unknown",
-        url: buildAzureWorkItemUrl(scope, item.id),
-      }));
+      return response.value.map((item) => {
+        const project = item.fields["System.TeamProject"] ?? "Unknown";
+        return {
+          id: item.id,
+          organization,
+          project,
+          title: item.fields["System.Title"] ?? `Work item ${item.id}`,
+          type: item.fields["System.WorkItemType"] ?? "Unknown",
+          state: item.fields["System.State"] ?? "Unknown",
+          url: buildAzureWorkItemUrl({ organization, project }, item.id),
+        };
+      });
     }),
   );
 
@@ -467,9 +470,14 @@ export async function generateReleaseNotes(input: GenerateReleaseNotesInput): Pr
 
     for (const ref of refs) {
       const resolvedRef = resolveAzureScope(ref, defaultAzureScope);
-      const key = `${resolvedRef.organization}/${resolvedRef.project}/${resolvedRef.id}`;
+      // Work item IDs are unique per organization (case-insensitive), regardless of which
+      // project name the referencing PR happened to use, so identity is org+id only. This
+      // also means the same work item referenced by many PRs collapses into one entry.
+      const key = `${resolvedRef.organization.toLowerCase()}/${resolvedRef.id}`;
       const entry = workItemMap.get(key) ?? { ref: resolvedRef, pullRequests: [] };
-      entry.pullRequests.push(pullRequest);
+      if (!entry.pullRequests.some((existing) => existing.number === pullRequest.number)) {
+        entry.pullRequests.push(pullRequest);
+      }
       workItemMap.set(key, entry);
     }
   }
@@ -478,28 +486,20 @@ export async function generateReleaseNotes(input: GenerateReleaseNotesInput): Pr
     throw new Error("Azure DevOps PAT is required to fetch linked work item details.");
   }
 
-  const refsByScope = new Map<string, ResolvedWorkItemRef[]>();
+  const idsByOrganization = new Map<string, { organization: string; ids: Set<number> }>();
   for (const entry of workItemMap.values()) {
-    const scopeKey = `${entry.ref.organization}/${entry.ref.project}`;
-    const refs = refsByScope.get(scopeKey) ?? [];
-    refs.push(entry.ref);
-    refsByScope.set(scopeKey, refs);
+    const orgKey = entry.ref.organization.toLowerCase();
+    const group = idsByOrganization.get(orgKey) ?? { organization: entry.ref.organization, ids: new Set<number>() };
+    group.ids.add(entry.ref.id);
+    idsByOrganization.set(orgKey, group);
   }
 
   const resolvedWorkItems: WorkItemWithPullRequests[] = [];
-  for (const [scopeKey, refs] of refsByScope.entries()) {
-    const [organization, project] = scopeKey.split("/");
-    if (!organization || !project) {
-      throw new Error(`Invalid Azure scope: ${scopeKey}`);
-    }
-    const workItems = await fetchAzureWorkItems(
-      { organization, project },
-      [...new Set(refs.map((ref) => ref.id))],
-      input.azurePat!.trim(),
-    );
+  for (const { organization, ids } of idsByOrganization.values()) {
+    const workItems = await fetchAzureWorkItems(organization, [...ids], input.azurePat!.trim());
 
     for (const workItem of workItems) {
-      const key = `${workItem.organization}/${workItem.project}/${workItem.id}`;
+      const key = `${workItem.organization.toLowerCase()}/${workItem.id}`;
       const related = workItemMap.get(key);
       if (!related) {
         continue;
