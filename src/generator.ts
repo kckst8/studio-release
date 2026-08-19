@@ -41,6 +41,21 @@ interface Compare404Diagnosis {
   toRefExists: boolean;
 }
 
+interface GitHubContentsResponse {
+  content: string;
+  encoding: string;
+}
+
+interface PlatformVersionRow {
+  label: string;
+  version: string;
+}
+
+interface PlatformVersionsResult {
+  rows: PlatformVersionRow[];
+  error?: string;
+}
+
 const GITHUB_API_BASE_URL = "https://api.github.com";
 const MAX_CONCURRENCY = 8;
 const INCLUDED_WORK_ITEM_TYPES = ["Product Backlog Item", "Bug", "Feature"];
@@ -48,6 +63,10 @@ const INCLUDED_WORK_ITEM_STATES = ["Ready to Build", "Done"];
 const EXCLUDED_WORK_ITEM_TAGS = ["TechnicalDebt"];
 const RELEASE_TYPES: ReleaseType[] = ["Prerelease", "Production"];
 const AZURE_BATCH_SIZE = 100;
+const PLATFORM_VERSIONS_OWNER = "iTwin";
+const PLATFORM_VERSIONS_REPO = "studio";
+const PLATFORM_VERSIONS_REF = "release/current";
+const PLATFORM_VERSIONS_PATH = "packages/framework/hoist-versions.json";
 
 export function normalizeRepoUrl(input: string): RepoRef {
   const trimmed = input.trim();
@@ -323,6 +342,49 @@ function buildAzureHeaders(azurePat: string): HeadersInit {
   };
 }
 
+function normalizePlatformVersionRows(parsed: unknown): PlatformVersionRow[] {
+  if (Array.isArray(parsed)) {
+    return parsed.map((entry) => {
+      if (entry && typeof entry === "object") {
+        const record = entry as Record<string, unknown>;
+        const label = String(record.name ?? record.platform ?? record.package ?? record.label ?? "Unknown");
+        const version = String(record.version ?? record.value ?? "");
+        return { label, version };
+      }
+      return { label: String(entry), version: "" };
+    });
+  }
+
+  if (parsed && typeof parsed === "object") {
+    return Object.entries(parsed as Record<string, unknown>).map(([label, version]) => ({
+      label,
+      version: String(version),
+    }));
+  }
+
+  return [];
+}
+
+async function fetchPlatformVersions(githubToken?: string): Promise<PlatformVersionsResult> {
+  try {
+    const url = new URL(
+      `${GITHUB_API_BASE_URL}/repos/${PLATFORM_VERSIONS_OWNER}/${PLATFORM_VERSIONS_REPO}/contents/${PLATFORM_VERSIONS_PATH}`,
+    );
+    url.searchParams.set("ref", PLATFORM_VERSIONS_REF);
+
+    const response = await fetchJson<GitHubContentsResponse>(
+      url.toString(),
+      { headers: buildGitHubHeaders(githubToken) },
+      "GitHub hoist-versions.json",
+    );
+
+    const decoded = Buffer.from(response.content, response.encoding === "base64" ? "base64" : "utf8").toString("utf8");
+    return { rows: normalizePlatformVersionRows(JSON.parse(decoded)) };
+  } catch (error) {
+    return { rows: [], error: error instanceof Error ? error.message : "Unexpected error" };
+  }
+}
+
 function chunk<T>(items: T[], size: number): T[][] {
   const output: T[][] = [];
   for (let index = 0; index < items.length; index += size) {
@@ -381,6 +443,7 @@ export function renderMarkdown(params: {
   fromTag: string;
   toTag: string;
   releaseType: ReleaseType;
+  platformVersions: PlatformVersionsResult;
   workItems: WorkItemWithPullRequests[];
   unlinkedPullRequests: PullRequestSummary[];
 }): string {
@@ -433,7 +496,21 @@ export function renderMarkdown(params: {
     "",
     "</details>",
     "",
+    "<details open>",
+    `<summary style="font-size: 1.5em; font-weight: 600;">Platform Versions</summary>`,
+    "",
   ];
+
+  if (params.platformVersions.error) {
+    lines.push(`_Unable to load platform versions: ${params.platformVersions.error}_`);
+  } else if (params.platformVersions.rows.length === 0) {
+    lines.push("_No platform versions found._");
+  } else {
+    for (const row of params.platformVersions.rows) {
+      lines.push(`- ${row.label}: ${row.version}`);
+    }
+  }
+  lines.push("", "</details>", "");
 
   if (includedWorkItems.length === 0) {
     lines.push("## No linked Azure DevOps work items found", "", "No merged pull requests in the selected tag range contained linked work items.", "");
@@ -471,7 +548,11 @@ export async function generateReleaseNotes(input: GenerateReleaseNotesInput): Pr
   }
 
   const { owner, repo } = normalizeRepoUrl(input.repoUrl);
-  const pullRequests = await collectMergedPullRequests(owner, repo, input.fromTag.trim(), input.toTag.trim(), input.githubToken?.trim() || undefined);
+  const githubToken = input.githubToken?.trim() || undefined;
+  const [pullRequests, platformVersions] = await Promise.all([
+    collectMergedPullRequests(owner, repo, input.fromTag.trim(), input.toTag.trim(), githubToken),
+    fetchPlatformVersions(githubToken),
+  ]);
   const defaultAzureScope: Partial<AzureScope> = {};
 
   if (input.azureOrganization?.trim()) {
@@ -547,6 +628,7 @@ export async function generateReleaseNotes(input: GenerateReleaseNotesInput): Pr
     fromTag: input.fromTag.trim(),
     toTag: input.toTag.trim(),
     releaseType: input.releaseType,
+    platformVersions,
     workItems: includedWorkItems.sort((left, right) => {
       const typeCompare = left.type.localeCompare(right.type);
       return typeCompare !== 0 ? typeCompare : left.id - right.id;

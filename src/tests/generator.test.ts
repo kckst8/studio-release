@@ -61,6 +61,7 @@ test("renderMarkdown groups work items by type", () => {
     fromTag: "v1.0.0",
     toTag: "v1.0.1",
     releaseType: "Production",
+    platformVersions: { rows: [] },
     workItems: [
       {
         id: 12,
@@ -117,6 +118,7 @@ test("renderMarkdown includes release metadata header", () => {
     fromTag: "v1.12.0",
     toTag: "v1.12.1",
     releaseType: "Production",
+    platformVersions: { rows: [] },
     workItems: [],
     unlinkedPullRequests: [],
   });
@@ -138,6 +140,7 @@ test("renderMarkdown ignores work items tagged TechnicalDebt", () => {
     fromTag: "v1.0.0",
     toTag: "v1.0.1",
     releaseType: "Prerelease",
+    platformVersions: { rows: [] },
     workItems: [
       {
         id: 34,
@@ -188,6 +191,7 @@ test("renderMarkdown ignores unsupported work item types", () => {
     fromTag: "v1.0.0",
     toTag: "v1.0.1",
     releaseType: "Prerelease",
+    platformVersions: { rows: [] },
     workItems: [
       {
         id: 34,
@@ -215,6 +219,7 @@ test("renderMarkdown ignores work items outside Ready to Build/Done states", () 
     fromTag: "v1.0.0",
     toTag: "v1.0.1",
     releaseType: "Prerelease",
+    platformVersions: { rows: [] },
     workItems: [
       {
         id: 34,
@@ -253,6 +258,7 @@ test("renderMarkdown labels Product Backlog Item sections as Enhancements", () =
     fromTag: "v1.0.0",
     toTag: "v1.0.1",
     releaseType: "Prerelease",
+    platformVersions: { rows: [] },
     workItems: [
       {
         id: 34,
@@ -281,6 +287,7 @@ test("renderMarkdown adds a shiny prefix to Feature work items", () => {
     fromTag: "v1.0.0",
     toTag: "v1.0.1",
     releaseType: "Prerelease",
+    platformVersions: { rows: [] },
     workItems: [
       {
         id: 56,
@@ -300,13 +307,51 @@ test("renderMarkdown adds a shiny prefix to Feature work items", () => {
   assert.match(markdown, /- ✨ \[56\].*Add a new workflow/);
 });
 
-test("renderMarkdown includes empty-work-items section and unlinked pull requests", () => {
+test("renderMarkdown renders Platform Versions rows under a collapsible heading", () => {
+  const markdown = renderMarkdown({
+    owner: "iTwin",
+    repo: "studio",
+    fromTag: "v1.0.0",
+    toTag: "v1.0.1",
+    releaseType: "Production",
+    platformVersions: {
+      rows: [
+        { label: "iModelJs", version: "4.2.0" },
+        { label: "AppUi", version: "5.1.3" },
+      ],
+    },
+    workItems: [],
+    unlinkedPullRequests: [],
+  });
+
+  assert.match(markdown, /<summary[^>]*>Platform Versions<\/summary>/);
+  assert.match(markdown, /^- iModelJs: 4\.2\.0$/m);
+  assert.match(markdown, /^- AppUi: 5\.1\.3$/m);
+});
+
+test("renderMarkdown reports when Platform Versions could not be loaded", () => {
+  const markdown = renderMarkdown({
+    owner: "iTwin",
+    repo: "studio",
+    fromTag: "v1.0.0",
+    toTag: "v1.0.1",
+    releaseType: "Production",
+    platformVersions: { rows: [], error: "GitHub hoist-versions.json request failed (404 Not Found): not found" },
+    workItems: [],
+    unlinkedPullRequests: [],
+  });
+
+  assert.match(markdown, /_Unable to load platform versions: GitHub hoist-versions\.json request failed/);
+});
+
+
   const markdown = renderMarkdown({
     owner: "iTwin",
     repo: "studio",
     fromTag: "v1.0.0",
     toTag: "v1.0.2",
     releaseType: "Production",
+    platformVersions: { rows: [] },
     workItems: [],
     unlinkedPullRequests: [
       {
@@ -344,6 +389,38 @@ function installFetchMock(
     globalThis.fetch = originalFetch;
   };
 }
+
+test("generateReleaseNotes fetches Platform Versions from the hoist-versions.json file", async () => {
+  const restoreFetch = installFetchMock((url) => {
+    if (url.pathname === "/repos/iTwin/studio/compare/v1.0.0...v1.0.1") {
+      return mockJsonResponse(200, {
+        total_commits: 0,
+        commits: [],
+      });
+    }
+
+    if (url.pathname === "/repos/iTwin/studio/contents/packages/framework/hoist-versions.json") {
+      const content = Buffer.from(JSON.stringify([{ name: "iModelJs", version: "4.2.0" }])).toString("base64");
+      return mockJsonResponse(200, { content, encoding: "base64" });
+    }
+
+    throw new Error(`Unexpected URL in fetch mock: ${url.toString()}`);
+  });
+
+  try {
+    const result = await generateReleaseNotes({
+      repoUrl: "iTwin/studio",
+      fromTag: "v1.0.0",
+      toTag: "v1.0.1",
+      releaseType: "Prerelease",
+    });
+
+    assert.match(result.markdown, /<summary[^>]*>Platform Versions<\/summary>/);
+    assert.match(result.markdown, /^- iModelJs: 4\.2\.0$/m);
+  } finally {
+    restoreFetch();
+  }
+});
 
 test("generateReleaseNotes builds markdown and summary from GitHub and Azure responses", async () => {
   const restoreFetch = installFetchMock((url) => {
