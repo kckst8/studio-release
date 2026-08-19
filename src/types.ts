@@ -43,6 +43,7 @@ export interface WorkItemDetails extends ResolvedWorkItemRef {
   title: string;
   type: string;
   state: string;
+  tags: string[];
   url: string;
 }
 

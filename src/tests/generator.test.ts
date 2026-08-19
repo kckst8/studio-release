@@ -69,6 +69,7 @@ test("renderMarkdown groups work items by type", () => {
         title: "Fix startup issue",
         type: "Bug",
         state: "Done",
+        tags: [],
         url: "https://dev.azure.com/bentleycs/iModelTechnologies/_workitems/edit/12",
         pullRequests: [{ number: 5, title: "Fix startup", url: "https://github.com/iTwin/studio/pull/5", mergedAt: "2026-01-01T00:00:00Z", body: "" }],
       },
@@ -79,6 +80,7 @@ test("renderMarkdown groups work items by type", () => {
         title: "Add report export",
         type: "Feature",
         state: "Ready to Build",
+        tags: [],
         url: "https://dev.azure.com/bentleycs/iModelTechnologies/_workitems/edit/34",
         pullRequests: [{ number: 8, title: "Add export", url: "https://github.com/iTwin/studio/pull/8", mergedAt: "2026-01-02T00:00:00Z", body: "" }],
       },
@@ -89,6 +91,7 @@ test("renderMarkdown groups work items by type", () => {
         title: "Improve report export",
         type: "Product Backlog Item",
         state: "Done",
+        tags: [],
         url: "https://dev.azure.com/bentleycs/iModelTechnologies/_workitems/edit/56",
         pullRequests: [{ number: 9, title: "Improve export", url: "https://github.com/iTwin/studio/pull/9", mergedAt: "2026-01-03T00:00:00Z", body: "" }],
       },
@@ -120,12 +123,62 @@ test("renderMarkdown includes release metadata header", () => {
 
   assert.match(markdown, /<summary[^>]*>Release Details<\/summary>/);
   assert.match(markdown, /^- Release Type: Production$/m);
-  assert.match(markdown, /^- Version: v1\.12\.1$/m);
+  assert.match(markdown, /^- Version: 1\.12\.1$/m);
   assert.match(markdown, /^- Release Date: \d{4}-\d{2}-\d{2}$/m);
   assert.match(
     markdown,
     /^- \[Commits\]\(https:\/\/github\.com\/iTwin\/studio\/compare\/v1\.12\.0\.\.\.v1\.12\.1\)$/m,
   );
+});
+
+test("renderMarkdown ignores work items tagged TechnicalDebt", () => {
+  const markdown = renderMarkdown({
+    owner: "iTwin",
+    repo: "studio",
+    fromTag: "v1.0.0",
+    toTag: "v1.0.1",
+    releaseType: "Prerelease",
+    workItems: [
+      {
+        id: 34,
+        organization: "bentleycs",
+        project: "iModelTechnologies",
+        title: "Pay down interest",
+        type: "Feature",
+        state: "Done",
+        tags: ["TechnicalDebt"],
+        url: "https://dev.azure.com/bentleycs/iModelTechnologies/_workitems/edit/34",
+        pullRequests: [{ number: 8, title: "Pay down interest", url: "https://github.com/iTwin/studio/pull/8", mergedAt: "2026-01-02T00:00:00Z", body: "" }],
+      },
+      {
+        id: 56,
+        organization: "bentleycs",
+        project: "iModelTechnologies",
+        title: "Improve report export",
+        type: "Product Backlog Item",
+        state: "Done",
+        tags: ["OtherTag", "TechnicalDebt"],
+        url: "https://dev.azure.com/bentleycs/iModelTechnologies/_workitems/edit/56",
+        pullRequests: [{ number: 9, title: "Improve export", url: "https://github.com/iTwin/studio/pull/9", mergedAt: "2026-01-03T00:00:00Z", body: "" }],
+      },
+      {
+        id: 78,
+        organization: "bentleycs",
+        project: "iModelTechnologies",
+        title: "Add report import",
+        type: "Feature",
+        state: "Done",
+        tags: ["OtherTag"],
+        url: "https://dev.azure.com/bentleycs/iModelTechnologies/_workitems/edit/78",
+        pullRequests: [{ number: 10, title: "Add import", url: "https://github.com/iTwin/studio/pull/10", mergedAt: "2026-01-04T00:00:00Z", body: "" }],
+      },
+    ],
+    unlinkedPullRequests: [],
+  });
+
+  assert.doesNotMatch(markdown, /Pay down interest/);
+  assert.doesNotMatch(markdown, /Improve report export/);
+  assert.match(markdown, /- ✨ \[78\].*Add report import/);
 });
 
 test("renderMarkdown ignores unsupported work item types", () => {
@@ -143,6 +196,7 @@ test("renderMarkdown ignores unsupported work item types", () => {
         title: "Write release documentation",
         type: "User Story",
         state: "Closed",
+        tags: [],
         url: "https://dev.azure.com/bentleycs/iModelTechnologies/_workitems/edit/34",
         pullRequests: [{ number: 8, title: "Write docs", url: "https://github.com/iTwin/studio/pull/8", mergedAt: "2026-01-02T00:00:00Z", body: "" }],
       },
@@ -169,6 +223,7 @@ test("renderMarkdown ignores work items outside Ready to Build/Done states", () 
         title: "Add report export",
         type: "Feature",
         state: "Closed",
+        tags: [],
         url: "https://dev.azure.com/bentleycs/iModelTechnologies/_workitems/edit/34",
         pullRequests: [{ number: 8, title: "Add export", url: "https://github.com/iTwin/studio/pull/8", mergedAt: "2026-01-02T00:00:00Z", body: "" }],
       },
@@ -179,6 +234,7 @@ test("renderMarkdown ignores work items outside Ready to Build/Done states", () 
         title: "Improve report export",
         type: "Product Backlog Item",
         state: "Ready to Build",
+        tags: [],
         url: "https://dev.azure.com/bentleycs/iModelTechnologies/_workitems/edit/56",
         pullRequests: [{ number: 9, title: "Improve export", url: "https://github.com/iTwin/studio/pull/9", mergedAt: "2026-01-03T00:00:00Z", body: "" }],
       },
@@ -205,6 +261,7 @@ test("renderMarkdown labels Product Backlog Item sections as Enhancements", () =
         title: "Add report export",
         type: "Product Backlog Item",
         state: "Done",
+        tags: [],
         url: "https://dev.azure.com/bentleycs/iModelTechnologies/_workitems/edit/34",
         pullRequests: [{ number: 8, title: "Add export", url: "https://github.com/iTwin/studio/pull/8", mergedAt: "2026-01-02T00:00:00Z", body: "" }],
       },
@@ -232,6 +289,7 @@ test("renderMarkdown adds a shiny prefix to Feature work items", () => {
         title: "Add a new workflow",
         type: "Feature",
         state: "Ready to Build",
+        tags: [],
         url: "https://dev.azure.com/bentleycs/iModelTechnologies/_workitems/edit/56",
         pullRequests: [{ number: 9, title: "Add workflow", url: "https://github.com/iTwin/studio/pull/9", mergedAt: "2026-01-03T00:00:00Z", body: "" }],
       },

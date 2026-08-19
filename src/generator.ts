@@ -45,6 +45,7 @@ const GITHUB_API_BASE_URL = "https://api.github.com";
 const MAX_CONCURRENCY = 8;
 const INCLUDED_WORK_ITEM_TYPES = ["Product Backlog Item", "Bug", "Feature"];
 const INCLUDED_WORK_ITEM_STATES = ["Ready to Build", "Done"];
+const EXCLUDED_WORK_ITEM_TAGS = ["TechnicalDebt"];
 const RELEASE_TYPES: ReleaseType[] = ["Prerelease", "Production"];
 const AZURE_BATCH_SIZE = 100;
 
@@ -342,7 +343,7 @@ async function fetchAzureWorkItems(organization: string, ids: number[], azurePat
       // per-project: the project segment in a referenced URL isn't authoritative identity.
       const url = new URL(`https://dev.azure.com/${encodeURIComponent(organization)}/_apis/wit/workitems`);
       url.searchParams.set("ids", batch.join(","));
-      url.searchParams.set("fields", "System.Id,System.Title,System.WorkItemType,System.State,System.TeamProject");
+      url.searchParams.set("fields", "System.Id,System.Title,System.WorkItemType,System.State,System.TeamProject,System.Tags");
       url.searchParams.set("api-version", "7.1");
 
       const response = await fetchJson<AzureWorkItemsResponse>(
@@ -353,6 +354,10 @@ async function fetchAzureWorkItems(organization: string, ids: number[], azurePat
 
       return response.value.map((item) => {
         const project = item.fields["System.TeamProject"] ?? "Unknown";
+        const tags = (item.fields["System.Tags"] ?? "")
+          .split(";")
+          .map((tag) => tag.trim())
+          .filter((tag) => tag.length > 0);
         return {
           id: item.id,
           organization,
@@ -360,6 +365,7 @@ async function fetchAzureWorkItems(organization: string, ids: number[], azurePat
           title: item.fields["System.Title"] ?? `Work item ${item.id}`,
           type: item.fields["System.WorkItemType"] ?? "Unknown",
           state: item.fields["System.State"] ?? "Unknown",
+          tags,
           url: buildAzureWorkItemUrl({ organization, project }, item.id),
         };
       });
@@ -379,7 +385,10 @@ export function renderMarkdown(params: {
   unlinkedPullRequests: PullRequestSummary[];
 }): string {
   const includedWorkItems = params.workItems.filter(
-    (workItem) => INCLUDED_WORK_ITEM_TYPES.includes(workItem.type) && INCLUDED_WORK_ITEM_STATES.includes(workItem.state),
+    (workItem) =>
+      INCLUDED_WORK_ITEM_TYPES.includes(workItem.type) &&
+      INCLUDED_WORK_ITEM_STATES.includes(workItem.state) &&
+      !workItem.tags.some((tag) => EXCLUDED_WORK_ITEM_TAGS.includes(tag)),
   );
   const bulletPrefixByType: Record<string, string> = {
     Bug: "🐛 ",
@@ -527,7 +536,10 @@ export async function generateReleaseNotes(input: GenerateReleaseNotesInput): Pr
   }
 
   const includedWorkItems = resolvedWorkItems.filter(
-    (workItem) => INCLUDED_WORK_ITEM_TYPES.includes(workItem.type) && INCLUDED_WORK_ITEM_STATES.includes(workItem.state),
+    (workItem) =>
+      INCLUDED_WORK_ITEM_TYPES.includes(workItem.type) &&
+      INCLUDED_WORK_ITEM_STATES.includes(workItem.state) &&
+      !workItem.tags.some((tag) => EXCLUDED_WORK_ITEM_TAGS.includes(tag)),
   );
   const markdown = renderMarkdown({
     owner,
