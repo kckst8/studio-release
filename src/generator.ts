@@ -397,6 +397,23 @@ function buildAzureWorkItemUrl(scope: AzureScope, id: number) {
   return `https://dev.azure.com/${encodeURIComponent(scope.organization)}/${encodeURIComponent(scope.project)}/_workitems/edit/${id}`;
 }
 
+async function markAzureWorkItemDone(organization: string, project: string, id: number, azurePat: string): Promise<void> {
+  const url = `https://dev.azure.com/${encodeURIComponent(organization)}/${encodeURIComponent(project)}/_apis/wit/workitems/${id}?api-version=7.1`;
+  const response = await fetch(url, {
+    method: "PATCH",
+    headers: {
+      ...buildAzureHeaders(azurePat),
+      "Content-Type": "application/json-patch+json",
+    },
+    body: JSON.stringify([{ op: "replace", path: "/fields/System.State", value: "Done" }]),
+  });
+
+  if (!response.ok) {
+    const body = await response.text();
+    throw new Error(`Azure DevOps work item update failed (${response.status} ${response.statusText}): ${body}`);
+  }
+}
+
 async function fetchAzureWorkItems(organization: string, ids: number[], azurePat: string): Promise<WorkItemDetails[]> {
   const batches = chunk(ids, AZURE_BATCH_SIZE);
   const results = await Promise.all(
@@ -434,7 +451,16 @@ async function fetchAzureWorkItems(organization: string, ids: number[], azurePat
     }),
   );
 
-  return results.flat().sort((left, right) => left.id - right.id);
+  const workItems = results.flat().sort((left, right) => left.id - right.id);
+  const readyToBuildItems = workItems.filter((workItem) => workItem.state === "Ready to Build");
+
+  // Advance completed work items in Azure DevOps so they don't stay "Ready to Build" post-release.
+  await mapWithConcurrency(readyToBuildItems, async (workItem) => {
+    await markAzureWorkItemDone(workItem.organization, workItem.project, workItem.id, azurePat);
+    workItem.state = "Done";
+  });
+
+  return workItems;
 }
 
 export function renderMarkdown(params: {
