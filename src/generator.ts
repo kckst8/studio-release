@@ -61,6 +61,7 @@ const MAX_CONCURRENCY = 8;
 const INCLUDED_WORK_ITEM_TYPES = ["Product Backlog Item", "Bug", "Feature"];
 const INCLUDED_WORK_ITEM_STATES = ["Ready to Build", "Done"];
 const EXCLUDED_WORK_ITEM_TAGS = ["TechnicalDebt", "UX", "Curtis"];
+const TECHNICAL_DEBT_TITLE_PATTERN = /\be2e\b|\bunit test?\b/i;
 const RELEASE_TYPES: ReleaseType[] = ["Prerelease", "Production"];
 const AZURE_BATCH_SIZE = 100;
 const PLATFORM_VERSIONS_OWNER = "iTwin";
@@ -397,6 +398,11 @@ function buildAzureWorkItemUrl(scope: AzureScope, id: number) {
   return `https://dev.azure.com/${encodeURIComponent(scope.organization)}/${encodeURIComponent(scope.project)}/_workitems/edit/${id}`;
 }
 
+// Some work items are effectively TechnicalDebt (e2e/unit test work) but were never tagged as such.
+function isTechnicalDebtByTitle(title: string): boolean {
+  return TECHNICAL_DEBT_TITLE_PATTERN.test(title);
+}
+
 async function markAzureWorkItemDone(organization: string, project: string, id: number, azurePat: string): Promise<void> {
   const url = `https://dev.azure.com/${encodeURIComponent(organization)}/${encodeURIComponent(project)}/_apis/wit/workitems/${id}?api-version=7.1`;
   const response = await fetch(url, {
@@ -477,7 +483,8 @@ export function renderMarkdown(params: {
     (workItem) =>
       INCLUDED_WORK_ITEM_TYPES.includes(workItem.type) &&
       INCLUDED_WORK_ITEM_STATES.includes(workItem.state) &&
-      !workItem.tags.some((tag) => EXCLUDED_WORK_ITEM_TAGS.includes(tag)),
+      !workItem.tags.some((tag) => EXCLUDED_WORK_ITEM_TAGS.includes(tag)) &&
+      !isTechnicalDebtByTitle(workItem.title),
   );
   const bulletPrefixByType: Record<string, string> = {
     Bug: "🐛 ",
@@ -646,7 +653,8 @@ export async function generateReleaseNotes(input: GenerateReleaseNotesInput): Pr
     (workItem) =>
       INCLUDED_WORK_ITEM_TYPES.includes(workItem.type) &&
       INCLUDED_WORK_ITEM_STATES.includes(workItem.state) &&
-      !workItem.tags.some((tag) => EXCLUDED_WORK_ITEM_TAGS.includes(tag)),
+      !workItem.tags.some((tag) => EXCLUDED_WORK_ITEM_TAGS.includes(tag)) &&
+      !isTechnicalDebtByTitle(workItem.title),
   );
   const markdown = renderMarkdown({
     owner,
