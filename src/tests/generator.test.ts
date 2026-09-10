@@ -390,6 +390,48 @@ function installFetchMock(
   };
 }
 
+test("generateReleaseNotes renders newly added deprecation comments after all other sections", async () => {
+  const restoreFetch = installFetchMock((url) => {
+    if (url.pathname === "/repos/iTwin/studio/compare/v1.0.0...v1.0.1") {
+      return mockJsonResponse(200, { total_commits: 1, commits: [{ sha: "abc123" }] });
+    }
+
+    if (url.pathname === "/repos/iTwin/studio/commits/abc123/pulls") {
+      return mockJsonResponse(200, []);
+    }
+
+    if (url.pathname === "/repos/iTwin/studio/commits/abc123") {
+      return mockJsonResponse(200, {
+        files: [{
+          filename: "src/legacy.ts",
+          patch: "+/**\n+ * @deprecated Use createModernClient instead.\n+ */\n export function createLegacyClient() {",
+        }],
+      });
+    }
+
+    if (url.pathname === "/repos/iTwin/studio/contents/packages/framework/hoist-versions.json") {
+      return mockJsonResponse(200, { content: "W10=", encoding: "base64" });
+    }
+
+    throw new Error(`Unexpected URL in fetch mock: ${url.toString()}`);
+  });
+
+  try {
+    const result = await generateReleaseNotes({
+      repoUrl: "iTwin/studio",
+      fromTag: "v1.0.0",
+      toTag: "v1.0.1",
+      releaseType: "Prerelease",
+    });
+
+    assert.match(result.markdown, /<summary[^>]*>Deprecations<\/summary>/);
+    assert.match(result.markdown, /- `src\/legacy\.ts`: `createLegacyClient\(\)` - Use createModernClient instead\./);
+    assert.ok(result.markdown.indexOf("No linked Azure DevOps work items found") < result.markdown.indexOf("Deprecations"));
+  } finally {
+    restoreFetch();
+  }
+});
+
 test("generateReleaseNotes fetches Platform Versions from the hoist-versions.json file", async () => {
   const restoreFetch = installFetchMock((url) => {
     if (url.pathname === "/repos/iTwin/studio/compare/v1.0.0...v1.0.1") {
@@ -441,6 +483,10 @@ test("generateReleaseNotes builds markdown and summary from GitHub and Azure res
           body: "Implements AB#101",
         },
       ]);
+    }
+
+    if (url.pathname === "/repos/iTwin/studio/commits/abc123") {
+      return mockJsonResponse(200, { files: [] });
     }
 
     if (url.pathname === "/bentleycs/_apis/wit/workitems") {
@@ -517,6 +563,10 @@ test("generateReleaseNotes renders a work item once even when multiple pull requ
       ]);
     }
 
+    if (url.pathname === "/repos/iTwin/studio/commits/abc123" || url.pathname === "/repos/iTwin/studio/commits/def456") {
+      return mockJsonResponse(200, { files: [] });
+    }
+
     if (url.pathname === "/bentleycs/_apis/wit/workitems") {
       return mockJsonResponse(200, {
         value: [
@@ -577,6 +627,10 @@ test("generateReleaseNotes fails when AB references are present without Azure sc
       ]);
     }
 
+    if (url.pathname === "/repos/iTwin/studio/commits/abc123") {
+      return mockJsonResponse(200, { files: [] });
+    }
+
     throw new Error(`Unexpected URL in fetch mock: ${url.toString()}`);
   });
 
@@ -614,6 +668,10 @@ test("generateReleaseNotes fails when linked work items exist but Azure PAT is m
           body: "https://dev.azure.com/bentleycs/iModelTechnologies/_workitems/edit/101",
         },
       ]);
+    }
+
+    if (url.pathname === "/repos/iTwin/studio/commits/abc123") {
+      return mockJsonResponse(200, { files: [] });
     }
 
     throw new Error(`Unexpected URL in fetch mock: ${url.toString()}`);

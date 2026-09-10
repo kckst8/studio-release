@@ -15,6 +15,19 @@ interface GitHubCompareCommit {
   sha: string;
 }
 
+interface GitHubCommitResponse {
+  files?: Array<{
+    filename: string;
+    patch?: string;
+  }>;
+}
+
+interface Deprecation {
+  file: string;
+  summary: string;
+  target?: string;
+}
+
 interface GitHubCompareResponse {
   total_commits: number;
   commits: GitHubCompareCommit[];
@@ -320,20 +333,97 @@ async function fetchPullRequestsForCommit(owner: string, repo: string, sha: stri
     }));
 }
 
-async function collectMergedPullRequests(owner: string, repo: string, fromTag: string, toTag: string, githubToken?: string) {
-  const commits = await fetchCompareCommits(owner, repo, fromTag, toTag, githubToken);
-  const commitPullRequests = await mapWithConcurrency(commits, async (commit) =>
-    fetchPullRequestsForCommit(owner, repo, commit.sha, githubToken),
-  );
+function describeDeprecatedDeclaration(line: string): string | undefined {
+  const functionMatch = /^(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([\w$]+)/.exec(line);
+  if (functionMatch) {
+    return `${functionMatch[1]}()`;
+  }
 
-  const uniquePullRequests = new Map<number, PullRequestSummary>();
-  for (const pullRequests of commitPullRequests) {
-    for (const pullRequest of pullRequests) {
-      uniquePullRequests.set(pullRequest.number, pullRequest);
+  const methodMatch = /^(?:(?:public|private|protected|static|async|readonly)\s+)*(?:get\s+|set\s+)?([\w$]+)\s*\(/.exec(line);
+  if (methodMatch) {
+    return `${methodMatch[1]}()`;
+  }
+
+  const propertyMatch = /^(?:(?:public|private|protected|static|readonly|declare|abstract)\s+)*(?:get\s+|set\s+)?([\w$]+)\??\s*(?::|=)/.exec(line);
+  if (propertyMatch) {
+    return propertyMatch[1]!;
+  }
+
+  return undefined;
+}
+
+function extractDeprecations(files: GitHubCommitResponse["files"]): Deprecation[] {
+  const deprecations: Deprecation[] = [];
+
+  for (const file of files ?? []) {
+    let pendingDeprecation: Deprecation | undefined;
+
+    for (const line of file.patch?.split("\n") ?? []) {
+      const match = /^\+(?!\+\+)\s*(?:\*\s*)?@deprecated\b\s*(.*)$/i.exec(line);
+      if (match) {
+        const summary = match[1]!.replace(/\*\/\s*$/, "").trim() || "Marked as deprecated.";
+        pendingDeprecation = { file: file.filename, summary };
+        deprecations.push(pendingDeprecation);
+        continue;
+      }
+
+      if (!pendingDeprecation || line.startsWith("-") || line.startsWith("@@")) {
+        continue;
+      }
+
+      const context = line.startsWith("+") || line.startsWith(" ") ? line.slice(1).trim() : "";
+      if (!context || context.startsWith("*") || context.startsWith("/") || context.startsWith("@")) {
+        continue;
+      }
+
+      const target = describeDeprecatedDeclaration(context);
+      if (target) {
+        pendingDeprecation.target = target;
+        pendingDeprecation = undefined;
+      }
     }
   }
 
-  return [...uniquePullRequests.values()].sort((left, right) => left.mergedAt.localeCompare(right.mergedAt));
+  return deprecations;
+}
+
+async function fetchCommitDeprecations(owner: string, repo: string, sha: string, githubToken?: string): Promise<Deprecation[]> {
+  const url = `${GITHUB_API_BASE_URL}/repos/${owner}/${repo}/commits/${sha}`;
+  const commit = await fetchJson<GitHubCommitResponse>(
+    url,
+    { headers: buildGitHubHeaders(githubToken) },
+    "GitHub commit",
+  );
+  return extractDeprecations(commit.files);
+}
+
+async function collectReleaseData(owner: string, repo: string, fromTag: string, toTag: string, githubToken?: string) {
+  const commits = await fetchCompareCommits(owner, repo, fromTag, toTag, githubToken);
+  const commitData = await mapWithConcurrency(commits, async (commit) => {
+    const [pullRequests, deprecations] = await Promise.all([
+      fetchPullRequestsForCommit(owner, repo, commit.sha, githubToken),
+      fetchCommitDeprecations(owner, repo, commit.sha, githubToken),
+    ]);
+    return { pullRequests, deprecations };
+  });
+
+  const uniquePullRequests = new Map<number, PullRequestSummary>();
+  const uniqueDeprecations = new Map<string, Deprecation>();
+  for (const { pullRequests, deprecations } of commitData) {
+    for (const pullRequest of pullRequests) {
+      uniquePullRequests.set(pullRequest.number, pullRequest);
+    }
+    for (const deprecation of deprecations) {
+      uniqueDeprecations.set(`${deprecation.file}\u0000${deprecation.summary}`, deprecation);
+    }
+  }
+
+  return {
+    pullRequests: [...uniquePullRequests.values()].sort((left, right) => left.mergedAt.localeCompare(right.mergedAt)),
+    deprecations: [...uniqueDeprecations.values()].sort((left, right) =>
+      left.file.localeCompare(right.file) || left.summary.localeCompare(right.summary),
+    ),
+  };
 }
 
 function buildAzureHeaders(azurePat: string): HeadersInit {
@@ -478,6 +568,7 @@ export function renderMarkdown(params: {
   platformVersions: PlatformVersionsResult;
   workItems: WorkItemWithPullRequests[];
   unlinkedPullRequests: PullRequestSummary[];
+  deprecations?: Deprecation[];
 }): string {
   const includedWorkItems = params.workItems.filter(
     (workItem) =>
@@ -547,18 +638,26 @@ export function renderMarkdown(params: {
 
   if (includedWorkItems.length === 0) {
     lines.push("## No linked Azure DevOps work items found", "", "No merged pull requests in the selected tag range contained linked work items.", "");
-    return lines.join("\n");
+  } else {
+    for (const [type, workItems] of [...sections.entries()].sort(([left], [right]) => (sectionOrder[left] ?? Number.MAX_SAFE_INTEGER) - (sectionOrder[right] ?? Number.MAX_SAFE_INTEGER))) {
+      const heading = sectionHeadingByType[type] ?? type;
+      lines.push("<details open>", `<summary style="font-size: 1.5em; font-weight: 600;">${heading}</summary>`, "");
+      for (const workItem of [...workItems].sort((left, right) => left.id - right.id)) {
+        const pullRequestLinks = workItem.pullRequests
+          .map((pullRequest) => `[#${pullRequest.number}](${pullRequest.url})`)
+          .join(", ");
+        const bulletPrefix = bulletPrefixByType[workItem.type] ?? "";
+        lines.push(`- ${bulletPrefix}[${workItem.id}](${workItem.url}) ${workItem.title} _(PRs: ${pullRequestLinks})_`);
+      }
+      lines.push("", "</details>", "");
+    }
   }
 
-  for (const [type, workItems] of [...sections.entries()].sort(([left], [right]) => (sectionOrder[left] ?? Number.MAX_SAFE_INTEGER) - (sectionOrder[right] ?? Number.MAX_SAFE_INTEGER))) {
-    const heading = sectionHeadingByType[type] ?? type;
-    lines.push("<details open>", `<summary style="font-size: 1.5em; font-weight: 600;">${heading}</summary>`, "");
-    for (const workItem of [...workItems].sort((left, right) => left.id - right.id)) {
-      const pullRequestLinks = workItem.pullRequests
-        .map((pullRequest) => `[#${pullRequest.number}](${pullRequest.url})`)
-        .join(", ");
-      const bulletPrefix = bulletPrefixByType[workItem.type] ?? "";
-      lines.push(`- ${bulletPrefix}[${workItem.id}](${workItem.url}) ${workItem.title} _(PRs: ${pullRequestLinks})_`);
+  if (params.deprecations?.length) {
+    lines.push("<details open>", `<summary style="font-size: 1.5em; font-weight: 600;">Deprecations</summary>`, "");
+    for (const deprecation of params.deprecations) {
+      const target = deprecation.target ? `: \`${deprecation.target}\`` : "";
+      lines.push(`- \`${deprecation.file}\`${target} - ${deprecation.summary}`);
     }
     lines.push("", "</details>", "");
   }
@@ -582,10 +681,11 @@ export async function generateReleaseNotes(input: GenerateReleaseNotesInput): Pr
 
   const { owner, repo } = normalizeRepoUrl(input.repoUrl);
   const githubToken = input.githubToken?.trim() || undefined;
-  const [pullRequests, platformVersions] = await Promise.all([
-    collectMergedPullRequests(owner, repo, input.fromTag.trim(), input.toTag.trim(), githubToken),
+  const [releaseData, platformVersions] = await Promise.all([
+    collectReleaseData(owner, repo, input.fromTag.trim(), input.toTag.trim(), githubToken),
     fetchPlatformVersions(githubToken),
   ]);
+  const { pullRequests, deprecations } = releaseData;
   const defaultAzureScope: Partial<AzureScope> = {};
 
   if (input.azureOrganization?.trim()) {
@@ -668,6 +768,7 @@ export async function generateReleaseNotes(input: GenerateReleaseNotesInput): Pr
       return typeCompare !== 0 ? typeCompare : left.id - right.id;
     }),
     unlinkedPullRequests,
+    deprecations,
   });
 
   return {
