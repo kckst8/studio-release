@@ -76,6 +76,7 @@ const INCLUDED_WORK_ITEM_STATES = ["Ready to Build", "Done"];
 const EXCLUDED_WORK_ITEM_TAGS = ["TechnicalDebt", "UX", "Curtis"];
 const TECHNICAL_DEBT_TITLE_PATTERN = /\be2e\b|\bunit test?\b/i;
 const RELEASE_TYPES: ReleaseType[] = ["Prerelease", "Production"];
+const BREAKING_CHANGE_PREFIX_PATTERN = /^\s*breaking change[s]?\b[\s:\-–—]*/i;
 const AZURE_BATCH_SIZE = 100;
 const PLATFORM_VERSIONS_OWNER = "iTwin";
 const PLATFORM_VERSIONS_REPO = "studio";
@@ -493,6 +494,33 @@ function isTechnicalDebtByTitle(title: string): boolean {
   return TECHNICAL_DEBT_TITLE_PATTERN.test(title);
 }
 
+function extractBreakingChangePullRequests(
+  workItems: WorkItemWithPullRequests[],
+  unlinkedPullRequests: PullRequestSummary[],
+): Array<{ number: number; url: string; label: string }> {
+  const seen = new Map<number, { number: number; url: string; label: string }>();
+  const allPullRequests = [
+    ...unlinkedPullRequests,
+    ...workItems.flatMap((workItem) => workItem.pullRequests),
+  ];
+
+  for (const pullRequest of allPullRequests) {
+    const match = BREAKING_CHANGE_PREFIX_PATTERN.exec(pullRequest.title);
+    if (!match || seen.has(pullRequest.number)) {
+      continue;
+    }
+    // Trim again after slicing to handle unusual spacing/colons that fall outside the anchored prefix.
+    const remainder = pullRequest.title.slice(match[0].length).replace(/^[\s:]+/, "").trim();
+    seen.set(pullRequest.number, {
+      number: pullRequest.number,
+      url: pullRequest.url,
+      label: remainder || pullRequest.title.trim(),
+    });
+  }
+
+  return [...seen.values()].sort((left, right) => left.number - right.number);
+}
+
 async function markAzureWorkItemDone(organization: string, project: string, id: number, azurePat: string): Promise<void> {
   const url = `https://dev.azure.com/${encodeURIComponent(organization)}/${encodeURIComponent(project)}/_apis/wit/workitems/${id}?api-version=7.1`;
   const response = await fetch(url, {
@@ -635,6 +663,15 @@ export function renderMarkdown(params: {
     }
   }
   lines.push("", "</details>", "");
+
+  const breakingChanges = extractBreakingChangePullRequests(params.workItems, params.unlinkedPullRequests);
+  if (breakingChanges.length > 0) {
+    lines.push("<details open>", `<summary style="font-size: 1.5em; font-weight: 600;">Breaking Changes</summary>`, "");
+    for (const breakingChange of breakingChanges) {
+      lines.push(`- [${breakingChange.label}](${breakingChange.url})`);
+    }
+    lines.push("", "</details>", "");
+  }
 
   if (includedWorkItems.length === 0) {
     lines.push("## No linked Azure DevOps work items found", "", "No merged pull requests in the selected tag range contained linked work items.", "");

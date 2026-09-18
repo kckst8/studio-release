@@ -691,3 +691,87 @@ test("generateReleaseNotes fails when linked work items exist but Azure PAT is m
     restoreFetch();
   }
 });
+
+test("renderMarkdown renders a Breaking Changes section stripping the prefix and colon", () => {
+  const markdown = renderMarkdown({
+    owner: "iTwin",
+    repo: "studio",
+    fromTag: "v1.0.0",
+    toTag: "v1.0.1",
+    releaseType: "Production",
+    platformVersions: { rows: [] },
+    workItems: [
+      {
+        id: 12,
+        organization: "bentleycs",
+        project: "iModelTechnologies",
+        title: "Rename config option",
+        type: "Feature",
+        state: "Done",
+        tags: [],
+        url: "https://dev.azure.com/bentleycs/iModelTechnologies/_workitems/edit/12",
+        pullRequests: [
+          {
+            number: 100,
+            title: "Breaking change: Rename config option",
+            url: "https://github.com/iTwin/studio/pull/100",
+            mergedAt: "2026-01-01T00:00:00Z",
+            body: "",
+          },
+        ],
+      },
+    ],
+    unlinkedPullRequests: [
+      {
+        number: 101,
+        title: "breaking CHANGE Drop legacy endpoint",
+        url: "https://github.com/iTwin/studio/pull/101",
+        mergedAt: "2026-01-02T00:00:00Z",
+        body: "",
+      },
+      {
+        number: 102,
+        title: "Breaking Changes : Remove deprecated flags",
+        url: "https://github.com/iTwin/studio/pull/102",
+        mergedAt: "2026-01-03T00:00:00Z",
+        body: "",
+      },
+      {
+        number: 103,
+        title: "Regular feature work",
+        url: "https://github.com/iTwin/studio/pull/103",
+        mergedAt: "2026-01-04T00:00:00Z",
+        body: "",
+      },
+    ],
+  });
+
+  assert.match(markdown, /<summary[^>]*>Breaking Changes<\/summary>/);
+  assert.match(markdown, /^- \[Rename config option\]\(https:\/\/github\.com\/iTwin\/studio\/pull\/100\)$/m);
+  assert.match(markdown, /^- \[Drop legacy endpoint\]\(https:\/\/github\.com\/iTwin\/studio\/pull\/101\)$/m);
+  assert.match(markdown, /^- \[Remove deprecated flags\]\(https:\/\/github\.com\/iTwin\/studio\/pull\/102\)$/m);
+  assert.doesNotMatch(markdown, /Regular feature work.*Breaking Changes/s);
+});
+
+test("renderMarkdown omits the Breaking Changes section when no PR titles match", () => {
+  const markdown = renderMarkdown({
+    owner: "iTwin",
+    repo: "studio",
+    fromTag: "v1.0.0",
+    toTag: "v1.0.1",
+    releaseType: "Production",
+    platformVersions: { rows: [] },
+    workItems: [],
+    unlinkedPullRequests: [
+      {
+        number: 200,
+        title: "Fix startup regression",
+        url: "https://github.com/iTwin/studio/pull/200",
+        mergedAt: "2026-01-05T00:00:00Z",
+        body: "",
+      },
+    ],
+  });
+
+  assert.doesNotMatch(markdown, /Breaking Changes/);
+});
