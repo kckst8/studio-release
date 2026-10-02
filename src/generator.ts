@@ -664,15 +664,6 @@ export function renderMarkdown(params: {
   }
   lines.push("", "</details>", "");
 
-  const breakingChanges = extractBreakingChangePullRequests(params.workItems, params.unlinkedPullRequests);
-  if (breakingChanges.length > 0) {
-    lines.push("<details open>", `<summary style="font-size: 1.5em; font-weight: 600;">Breaking Changes</summary>`, "");
-    for (const breakingChange of breakingChanges) {
-      lines.push(`- [${breakingChange.label}](${breakingChange.url})`);
-    }
-    lines.push("", "</details>", "");
-  }
-
   if (includedWorkItems.length === 0) {
     lines.push("## No linked Azure DevOps work items found", "", "No merged pull requests in the selected tag range contained linked work items.", "");
   } else {
@@ -695,6 +686,15 @@ export function renderMarkdown(params: {
     for (const deprecation of params.deprecations) {
       const target = deprecation.target ? `: \`${deprecation.target}\`` : "";
       lines.push(`- \`${deprecation.file}\`${target} - ${deprecation.summary}`);
+    }
+    lines.push("", "</details>", "");
+  }
+
+  const breakingChanges = extractBreakingChangePullRequests(params.workItems, params.unlinkedPullRequests);
+  if (breakingChanges.length > 0) {
+    lines.push("<details open>", `<summary style="font-size: 1.5em; font-weight: 600;">Breaking Changes</summary>`, "");
+    for (const breakingChange of breakingChanges) {
+      lines.push(`- [${breakingChange.label}](${breakingChange.url})`);
     }
     lines.push("", "</details>", "");
   }
