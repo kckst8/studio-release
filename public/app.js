@@ -98,4 +98,24 @@ downloadButton.addEventListener("click", () => {
   URL.revokeObjectURL(link.href);
 });
 
+async function applyServerDefaults() {
+  try {
+    const response = await fetch("/api/defaults");
+    if (!response.ok) {
+      return;
+    }
+
+    const defaults = await response.json();
+    for (const [fieldName, value] of Object.entries(defaults)) {
+      const field = document.querySelector(`#${fieldName}`);
+      if (field && !field.value && typeof value === "string" && value) {
+        field.value = value;
+      }
+    }
+  } catch {
+    // Defaults are a convenience; the form still works without them.
+  }
+}
+
 loadSavedValues();
+applyServerDefaults();

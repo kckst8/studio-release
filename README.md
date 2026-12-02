@@ -21,8 +21,8 @@ The generated output is designed to be pasted into an Azure DevOps Wiki page.
 
 - Node.js 22+
 - pnpm 10+ (recommended via Corepack)
-- An Azure DevOps PAT if you want work item titles, states, and types
-- Optionally, a GitHub token to avoid GitHub API rate limits
+- Azure DevOps credentials if you want work item titles, states, and types: either sign in with `az login` or provide a PAT
+- Optionally, GitHub credentials to avoid GitHub API rate limits: either sign in with `gh auth login` or provide a token
 
 ## Package manager setup (pnpm)
 
@@ -44,16 +44,36 @@ Then open:
 http://localhost:3001
 ```
 
-Optional defaults and tokens can be placed in `.env` (or `.env.local`):
+Optional defaults and tokens can be placed in `.env.local` (read at server startup):
 
 ```dotenv
+GITHUB_REPO=owner/repo
 AZURE_ORGANIZATION=your-organization
 AZURE_PROJECT=your-project
 ADO_PAT=your-azure-devops-pat
 GITHUB_PAT=your-github-token
 ```
 
-Values entered in the app take precedence over `AZURE_ORGANIZATION` and `AZURE_PROJECT`.
+`GITHUB_REPO`, `AZURE_ORGANIZATION`, and `AZURE_PROJECT` pre-fill empty form fields; values entered in the app take precedence.
+
+### Using `gh` and `az` CLI sign-ins instead of tokens
+
+If `GITHUB_PAT` or `ADO_PAT` is not set, the server falls back to your CLI sign-ins on each request, so no tokens need to be stored on disk:
+
+- GitHub: `gh auth token`
+- Azure DevOps: `az account get-access-token --resource 499b84ac-1321-427f-aa17-267ca6975798` (an Entra token, cached in memory until shortly before it expires)
+
+```bash
+gh auth login
+az login
+pnpm run dev
+```
+
+Environment variables still take precedence when set, so you can also pass tokens for a single run without a file:
+
+```bash
+GITHUB_PAT=$(gh auth token) pnpm run dev
+```
 
 ## Production-style run
 
