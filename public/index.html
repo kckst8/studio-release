@@ -68,7 +68,7 @@
 
     <section class="card">
       <div class="results-header">
-        <h2>Generated markdown</h2>
+        <h2>Generated release notes</h2>
         <div class="actions">
           <button id="copyButton" type="button" disabled>Copy</button>
           <button id="downloadButton" type="button" disabled>Download .md</button>
@@ -76,7 +76,17 @@
       </div>
 
       <pre id="status" class="status">Ready.</pre>
-      <textarea id="markdownOutput" rows="24" readonly
+
+      <div class="tabs" role="tablist" aria-label="Output view">
+        <button id="previewTab" class="tab" type="button" role="tab" aria-selected="true"
+          aria-controls="markdownPreview">Preview</button>
+        <button id="markdownTab" class="tab" type="button" role="tab" aria-selected="false"
+          aria-controls="markdownOutput">Markdown</button>
+      </div>
+
+      <div id="markdownPreview" class="preview" role="tabpanel" aria-labelledby="previewTab"
+        data-placeholder="Your generated release notes will appear here."></div>
+      <textarea id="markdownOutput" rows="24" readonly role="tabpanel" aria-labelledby="markdownTab" hidden
         placeholder="Your generated release notes will appear here."></textarea>
     </section>
   </main>

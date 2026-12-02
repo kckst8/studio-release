@@ -1,6 +1,12 @@
+import DOMPurify from "/vendor/purify.js";
+import { marked } from "/vendor/marked.js";
+
 const form = document.querySelector("#release-notes-form");
 const status = document.querySelector("#status");
 const output = document.querySelector("#markdownOutput");
+const preview = document.querySelector("#markdownPreview");
+const previewTab = document.querySelector("#previewTab");
+const markdownTab = document.querySelector("#markdownTab");
 const submitButton = document.querySelector("#submitButton");
 const copyButton = document.querySelector("#copyButton");
 const downloadButton = document.querySelector("#downloadButton");
@@ -45,6 +51,26 @@ function setStatus(message) {
   status.textContent = message;
 }
 
+function setOutput(markdown) {
+  output.value = markdown;
+  // PR and work item titles are untrusted and embedded verbatim, so sanitize before rendering.
+  preview.innerHTML = markdown ? DOMPurify.sanitize(marked.parse(markdown)) : "";
+  for (const link of preview.querySelectorAll("a[href]")) {
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+  }
+}
+
+function selectTab(showPreview) {
+  previewTab.setAttribute("aria-selected", String(showPreview));
+  markdownTab.setAttribute("aria-selected", String(!showPreview));
+  preview.hidden = !showPreview;
+  output.hidden = showPreview;
+}
+
+previewTab.addEventListener("click", () => selectTab(true));
+markdownTab.addEventListener("click", () => selectTab(false));
+
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   const formData = new FormData(form);
@@ -52,7 +78,7 @@ form.addEventListener("submit", async (event) => {
 
   setBusy(true);
   setStatus("Generating release notes...");
-  output.value = "";
+  setOutput("");
   copyButton.disabled = true;
   downloadButton.disabled = true;
 
@@ -70,7 +96,7 @@ form.addEventListener("submit", async (event) => {
       throw new Error(body.error ?? "Request failed.");
     }
 
-    output.value = body.markdown;
+    setOutput(body.markdown);
     setStatus(
       `Done. Scanned ${body.summary.pullRequestCount} merged PRs, found ${body.summary.workItemCount} linked work items, and ${body.summary.unlinkedPullRequestCount} PRs without linked work items.`,
     );

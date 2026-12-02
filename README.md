@@ -15,7 +15,7 @@ The generated output is designed to be pasted into an Azure DevOps Wiki page.
    - `AB#12345`
    - `https://dev.azure.com/.../_workitems/edit/12345`
 4. Fetches Azure DevOps work item details.
-5. Produces markdown grouped by Azure DevOps work item type.
+5. Produces markdown grouped by Azure DevOps work item type, with a rendered preview alongside the raw markdown.
 
 ## Requirements
 

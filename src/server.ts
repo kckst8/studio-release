@@ -1,6 +1,7 @@
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { config as loadDotEnv } from "dotenv";
 
 import { resolveAzureDevOpsToken, resolveGitHubToken } from "./credentials.js";
@@ -17,6 +18,12 @@ const CONTENT_TYPES = new Map([
   [".css", "text/css; charset=utf-8"],
   [".js", "application/javascript; charset=utf-8"],
   [".json", "application/json; charset=utf-8"],
+]);
+
+// Browser ESM builds of client-side dependencies, served from an explicit allowlist.
+const VENDOR_FILES = new Map([
+  ["/vendor/marked.js", fileURLToPath(import.meta.resolve("marked"))],
+  ["/vendor/purify.js", fileURLToPath(import.meta.resolve("dompurify"))],
 ]);
 
 function buildGitHubHeaders(token?: string): HeadersInit {
@@ -113,6 +120,14 @@ function writeJson(response: ServerResponse, statusCode: number, body: unknown) 
 }
 
 async function serveStaticFile(requestPath: string, response: ServerResponse) {
+  const vendorFile = VENDOR_FILES.get(requestPath);
+  if (vendorFile) {
+    const file = await readFile(vendorFile);
+    response.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8" });
+    response.end(file);
+    return;
+  }
+
   const relativePath = requestPath === "/" ? "/index.html" : requestPath;
   const filePath = path.resolve(PUBLIC_DIR, `.${relativePath}`);
 
