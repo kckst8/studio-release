@@ -1,8 +1,10 @@
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { config as loadDotEnv } from "dotenv";
 
+import { resolveAzureDevOpsToken, resolveGitHubToken } from "./credentials.js";
 import { generateReleaseNotes, normalizeRepoUrl } from "./generator.js";
 import { GenerateReleaseNotesInput } from "./types.js";
 
@@ -16,6 +18,12 @@ const CONTENT_TYPES = new Map([
   [".css", "text/css; charset=utf-8"],
   [".js", "application/javascript; charset=utf-8"],
   [".json", "application/json; charset=utf-8"],
+]);
+
+// Browser ESM builds of client-side dependencies, served from an explicit allowlist.
+const VENDOR_FILES = new Map([
+  ["/vendor/marked.js", fileURLToPath(import.meta.resolve("marked"))],
+  ["/vendor/purify.js", fileURLToPath(import.meta.resolve("dompurify"))],
 ]);
 
 function buildGitHubHeaders(token?: string): HeadersInit {
@@ -36,7 +44,9 @@ async function readApiErrorMessage(response: Response): Promise<string> {
 }
 
 async function getGitHubAccessDebug(repoInput: string) {
-  const token = process.env.GITHUB_PAT?.trim();
+  const credential = await resolveGitHubToken();
+  const token = credential?.token;
+  const tokenLabel = credential?.source === "cli" ? "`gh auth token`" : "GITHUB_PAT";
   const { owner, repo } = normalizeRepoUrl(repoInput);
   const repoApiUrl = `https://api.github.com/repos/${owner}/${repo}`;
 
@@ -61,9 +71,9 @@ async function getGitHubAccessDebug(repoInput: string) {
 
   let diagnosis = "Repository access looks good.";
   if (!token) {
-    diagnosis = "GITHUB_PAT is not set in .env.local.";
+    diagnosis = "No GitHub token found. Set GITHUB_PAT or sign in with `gh auth login`.";
   } else if (!userResponse?.ok) {
-    diagnosis = "GITHUB_PAT is present but authentication failed; verify or rotate the token.";
+    diagnosis = `Token from ${tokenLabel} is present but authentication failed; verify or refresh it.`;
   } else if (!repoResponse.ok && repoResponse.status === 404) {
     diagnosis = "Authenticated token cannot access this repository slug. Verify owner/repo and org authorization (for example SSO or fine-grained repo selection).";
   } else if (!repoResponse.ok) {
@@ -73,6 +83,7 @@ async function getGitHubAccessDebug(repoInput: string) {
   return {
     repo: `${owner}/${repo}`,
     githubPatPresent: Boolean(token),
+    githubTokenSource: credential?.source ?? null,
     authenticatedUser,
     userStatus: userResponse?.status ?? null,
     repoStatus: repoResponse.status,
@@ -81,6 +92,14 @@ async function getGitHubAccessDebug(repoInput: string) {
     oauthScopes,
     acceptedOauthScopes,
     diagnosis,
+  };
+}
+
+function getEnvDefaults() {
+  return {
+    repoUrl: process.env.GITHUB_REPO?.trim() ?? "",
+    azureOrganization: process.env.AZURE_ORGANIZATION?.trim() ?? "",
+    azureProject: process.env.AZURE_PROJECT?.trim() ?? "",
   };
 }
 
@@ -101,6 +120,14 @@ function writeJson(response: ServerResponse, statusCode: number, body: unknown) 
 }
 
 async function serveStaticFile(requestPath: string, response: ServerResponse) {
+  const vendorFile = VENDOR_FILES.get(requestPath);
+  if (vendorFile) {
+    const file = await readFile(vendorFile);
+    response.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8" });
+    response.end(file);
+    return;
+  }
+
   const relativePath = requestPath === "/" ? "/index.html" : requestPath;
   const filePath = path.resolve(PUBLIC_DIR, `.${relativePath}`);
 
@@ -132,6 +159,11 @@ const server = createServer(async (request, response) => {
     return;
   }
 
+  if (request.method === "GET" && requestUrl.pathname === "/api/defaults") {
+    writeJson(response, 200, getEnvDefaults());
+    return;
+  }
+
   if (request.method === "GET" && requestUrl.pathname === "/api/debug/github-access") {
     const repoInput = requestUrl.searchParams.get("repo")?.trim() || "iTwin/studio";
 
@@ -150,22 +182,26 @@ const server = createServer(async (request, response) => {
     try {
       const payload = await readJsonBody<GenerateReleaseNotesInput>(request);
       const input: GenerateReleaseNotesInput = { ...payload };
-      const githubToken = process.env.GITHUB_PAT?.trim();
-      const azurePat = process.env.ADO_PAT?.trim();
-      const azureOrganization = process.env.AZURE_ORGANIZATION?.trim();
-      const azureProject = process.env.AZURE_PROJECT?.trim();
+      const [githubCredential, azureCredential] = await Promise.all([
+        resolveGitHubToken(),
+        resolveAzureDevOpsToken(),
+      ]);
+      const defaults = getEnvDefaults();
 
-      if (githubToken) {
-        input.githubToken = githubToken;
+      if (githubCredential) {
+        input.githubToken = githubCredential.token;
       }
-      if (azurePat) {
-        input.azurePat = azurePat;
+      if (azureCredential) {
+        input.azurePat = azureCredential.token;
       }
-      if (!input.azureOrganization?.trim() && azureOrganization) {
-        input.azureOrganization = azureOrganization;
+      if (!input.repoUrl?.trim() && defaults.repoUrl) {
+        input.repoUrl = defaults.repoUrl;
       }
-      if (!input.azureProject?.trim() && azureProject) {
-        input.azureProject = azureProject;
+      if (!input.azureOrganization?.trim() && defaults.azureOrganization) {
+        input.azureOrganization = defaults.azureOrganization;
+      }
+      if (!input.azureProject?.trim() && defaults.azureProject) {
+        input.azureProject = defaults.azureProject;
       }
 
       const result = await generateReleaseNotes(input);

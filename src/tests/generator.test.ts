@@ -530,6 +530,61 @@ test("generateReleaseNotes builds markdown and summary from GitHub and Azure res
   }
 });
 
+test("generateReleaseNotes sends Entra tokens as Bearer and PATs as Basic to Azure DevOps", async () => {
+  const authorizationHeaders: string[] = [];
+  const restoreFetch = installFetchMock((url, init) => {
+    if (url.pathname === "/repos/iTwin/studio/compare/v1.0.0...v1.0.1") {
+      return mockJsonResponse(200, { total_commits: 1, commits: [{ sha: "abc123" }] });
+    }
+
+    if (url.pathname === "/repos/iTwin/studio/commits/abc123/pulls") {
+      return mockJsonResponse(200, [
+        {
+          number: 42,
+          title: "Wire new release note endpoint",
+          html_url: "https://github.com/iTwin/studio/pull/42",
+          merged_at: "2026-07-01T12:00:00Z",
+          body: "Implements AB#101",
+        },
+      ]);
+    }
+
+    if (url.pathname === "/repos/iTwin/studio/commits/abc123") {
+      return mockJsonResponse(200, { files: [] });
+    }
+
+    if (url.pathname === "/bentleycs/_apis/wit/workitems") {
+      authorizationHeaders.push(String((init?.headers as Record<string, string>).Authorization));
+      return mockJsonResponse(200, {
+        value: [{ id: 101, fields: { "System.State": "Done", "System.TeamProject": "iModelTechnologies" } }],
+      });
+    }
+
+    throw new Error(`Unexpected URL in fetch mock: ${url.toString()}`);
+  });
+
+  const baseInput = {
+    repoUrl: "iTwin/studio",
+    fromTag: "v1.0.0",
+    toTag: "v1.0.1",
+    releaseType: "Prerelease" as const,
+    azureOrganization: "bentleycs",
+    azureProject: "iModelTechnologies",
+  };
+
+  try {
+    await generateReleaseNotes({ ...baseInput, azurePat: "eyJhbGciOi.eyJzdWIiOi.c2lnbmF0dXJl" });
+    await generateReleaseNotes({ ...baseInput, azurePat: "test-pat" });
+
+    assert.deepEqual(authorizationHeaders, [
+      "Bearer eyJhbGciOi.eyJzdWIiOi.c2lnbmF0dXJl",
+      `Basic ${Buffer.from(":test-pat").toString("base64")}`,
+    ]);
+  } finally {
+    restoreFetch();
+  }
+});
+
 test("generateReleaseNotes renders a work item once even when multiple pull requests reference it", async () => {
   const restoreFetch = installFetchMock((url) => {
     if (url.pathname === "/repos/iTwin/studio/compare/v1.0.0...v1.0.1") {
@@ -685,7 +740,7 @@ test("generateReleaseNotes fails when linked work items exist but Azure PAT is m
         toTag: "v1.0.1",
         releaseType: "Prerelease",
       }),
-      /Azure DevOps PAT is required/,
+      /Azure DevOps credentials are required/,
     );
   } finally {
     restoreFetch();

@@ -427,10 +427,16 @@ async function collectReleaseData(owner: string, repo: string, fromTag: string, 
   };
 }
 
-function buildAzureHeaders(azurePat: string): HeadersInit {
+// Entra access tokens (e.g. from `az account get-access-token`) are JWTs and must be sent as
+// Bearer tokens; Azure DevOps PATs never contain dots and use Basic auth.
+const JWT_PATTERN = /^[\w-]+\.[\w-]+\.[\w-]+$/;
+
+function buildAzureHeaders(azureToken: string): HeadersInit {
   return {
     Accept: "application/json",
-    Authorization: `Basic ${Buffer.from(`:${azurePat}`).toString("base64")}`,
+    Authorization: JWT_PATTERN.test(azureToken)
+      ? `Bearer ${azureToken}`
+      : `Basic ${Buffer.from(`:${azureToken}`).toString("base64")}`,
   };
 }
 
@@ -757,7 +763,9 @@ export async function generateReleaseNotes(input: GenerateReleaseNotesInput): Pr
   }
 
   if (workItemMap.size > 0 && !input.azurePat?.trim()) {
-    throw new Error("Azure DevOps PAT is required to fetch linked work item details.");
+    throw new Error(
+      "Azure DevOps credentials are required to fetch linked work item details. Set ADO_PAT or sign in with `az login`.",
+    );
   }
 
   const idsByOrganization = new Map<string, { organization: string; ids: Set<number> }>();
