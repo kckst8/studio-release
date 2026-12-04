@@ -23,7 +23,7 @@
           <input id="repoUrl" name="repoUrl" placeholder="https://github.com/iTwin/studio" required />
         </label>
 
-        <div class="grid">
+        <div class="tag-row">
           <label>
             <span>From tag</span>
             <input id="fromTag" name="fromTag" placeholder="v1.11.4" required />
@@ -32,6 +32,8 @@
             <span>To tag</span>
             <input id="toTag" name="toTag" placeholder="v1.11.5-rc.1" required />
           </label>
+          <button id="latestTagsButton" type="button" class="secondary"
+            title="Newest v tag, compared against the most recent stable release before it.">Use latest tags</button>
         </div>
 
         <label>

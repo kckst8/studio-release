@@ -10,6 +10,7 @@ const markdownTab = document.querySelector("#markdownTab");
 const submitButton = document.querySelector("#submitButton");
 const copyButton = document.querySelector("#copyButton");
 const downloadButton = document.querySelector("#downloadButton");
+const latestTagsButton = document.querySelector("#latestTagsButton");
 
 const STORAGE_KEY = "release-notes-generator";
 
@@ -106,6 +107,29 @@ form.addEventListener("submit", async (event) => {
     setStatus(error instanceof Error ? error.message : "Unexpected error");
   } finally {
     setBusy(false);
+  }
+});
+
+latestTagsButton.addEventListener("click", async () => {
+  const repo = document.querySelector("#repoUrl").value.trim();
+  latestTagsButton.disabled = true;
+  setStatus("Looking up latest tags...");
+
+  try {
+    const response = await fetch(`/api/latest-tags?${new URLSearchParams({ repo })}`);
+    const body = await response.json();
+    if (!response.ok) {
+      throw new Error(body.error ?? "Request failed.");
+    }
+
+    document.querySelector("#fromTag").value = body.fromTag;
+    document.querySelector("#toTag").value = body.toTag;
+    saveValues(new FormData(form));
+    setStatus(`Filled in ${body.fromTag} → ${body.toTag}.`);
+  } catch (error) {
+    setStatus(error instanceof Error ? error.message : "Unexpected error");
+  } finally {
+    latestTagsButton.disabled = false;
   }
 });
 

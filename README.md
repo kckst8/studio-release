@@ -88,6 +88,7 @@ pnpm start
   - `https://github.com/owner/repo`
   - `git@github.com:owner/repo.git`
   - `owner/repo`
+- `Use latest tags` fills in the newest `vX.Y.Z[-pre]` tag as the target and the most recent stable release before it as the base (for example `v1.15.2` → `v1.16.0`, not `v1.15.0`), so changes already shipped in patch releases are not repeated.
 - `Azure organization` and `Azure project` are optional when PR descriptions include full Azure DevOps work item URLs.
 - If PR descriptions use `AB#12345` shorthand, provide Azure organization and Azure project so the app knows where to resolve those IDs.
 
