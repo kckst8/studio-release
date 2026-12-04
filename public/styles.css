@@ -85,6 +85,33 @@ button:disabled {
   cursor: not-allowed;
 }
 
+button.secondary {
+  background: transparent;
+  border: 1px solid #4b5563;
+  color: #f9fafb;
+}
+
+.tag-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 16px;
+}
+
+.tag-row input {
+  min-width: 0;
+}
+
+.tag-row button {
+  white-space: nowrap;
+}
+
+@media (max-width: 600px) {
+  .tag-row {
+    grid-template-columns: 1fr;
+  }
+}
+
 .results-header {
   display: flex;
   justify-content: space-between;

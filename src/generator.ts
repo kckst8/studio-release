@@ -1,3 +1,5 @@
+import semver, { SemVer } from "semver";
+
 import {
   AzureScope,
   AzureWorkItemRef,
@@ -287,6 +289,48 @@ async function fetchCompareCommits(owner: string, repo: string, fromTag: string,
   }
 
   return [...new Map(commits.map((commit) => [commit.sha, commit])).values()];
+}
+
+interface VersionTag {
+  name: string;
+  version: SemVer;
+}
+
+/**
+ * Picks the newest `vX.Y.Z[-pre]` tag as the target and the newest stable release before it as the base,
+ * so patch releases that already shipped are not repeated in the notes.
+ */
+export function selectLatestTagRange(tagNames: string[]): { fromTag: string; toTag: string } {
+  const tags = tagNames
+    .filter((name) => name.startsWith("v"))
+    .flatMap((name): VersionTag[] => {
+      const version = semver.parse(name);
+      return version ? [{ name, version }] : [];
+    })
+    .sort((left, right) => semver.rcompare(left.version, right.version));
+
+  const toTag = tags[0];
+  if (!toTag) {
+    throw new Error("No version tags (vX.Y.Z) were found in the repository.");
+  }
+
+  const fromTag = tags.find((tag) => tag.version.prerelease.length === 0 && semver.lt(tag.version, toTag.version));
+  if (!fromTag) {
+    throw new Error(`No stable version tag older than ${toTag.name} was found in the repository.`);
+  }
+
+  return { fromTag: fromTag.name, toTag: toTag.name };
+}
+
+export async function fetchLatestTagRange(repoUrl: string, githubToken?: string) {
+  const { owner, repo } = normalizeRepoUrl(repoUrl);
+  const refs = await fetchJson<Array<{ ref: string }>>(
+    `${GITHUB_API_BASE_URL}/repos/${owner}/${repo}/git/matching-refs/tags/v`,
+    { headers: buildGitHubHeaders(githubToken) },
+    "GitHub tags",
+  );
+
+  return selectLatestTagRange(refs.map(({ ref }) => ref.replace(/^refs\/tags\//, "")));
 }
 
 async function mapWithConcurrency<TInput, TOutput>(

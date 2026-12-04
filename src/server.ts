@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { config as loadDotEnv } from "dotenv";
 
 import { resolveAzureDevOpsToken, resolveGitHubToken } from "./credentials.js";
-import { generateReleaseNotes, normalizeRepoUrl } from "./generator.js";
+import { fetchLatestTagRange, generateReleaseNotes, normalizeRepoUrl } from "./generator.js";
 import { GenerateReleaseNotesInput } from "./types.js";
 
 loadDotEnv({ path: ".env.local" });
@@ -161,6 +161,23 @@ const server = createServer(async (request, response) => {
 
   if (request.method === "GET" && requestUrl.pathname === "/api/defaults") {
     writeJson(response, 200, getEnvDefaults());
+    return;
+  }
+
+  if (request.method === "GET" && requestUrl.pathname === "/api/latest-tags") {
+    const repoInput = requestUrl.searchParams.get("repo")?.trim() || getEnvDefaults().repoUrl;
+
+    try {
+      if (!repoInput) {
+        throw new Error("Enter a repository URL first.");
+      }
+      const credential = await resolveGitHubToken();
+      writeJson(response, 200, await fetchLatestTagRange(repoInput, credential?.token));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unexpected error";
+      writeJson(response, 400, { error: message });
+    }
+
     return;
   }
 

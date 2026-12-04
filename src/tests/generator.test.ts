@@ -1,7 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { extractAzureWorkItemRefs, generateReleaseNotes, normalizeRepoUrl, renderMarkdown } from "../generator.js";
+import {
+  extractAzureWorkItemRefs,
+  generateReleaseNotes,
+  normalizeRepoUrl,
+  renderMarkdown,
+  selectLatestTagRange,
+} from "../generator.js";
 
 test("normalizeRepoUrl supports GitHub URLs and owner/repo syntax", () => {
   assert.deepEqual(normalizeRepoUrl("https://github.com/iTwin/studio"), {
@@ -829,4 +835,23 @@ test("renderMarkdown omits the Breaking Changes section when no PR titles match"
   });
 
   assert.doesNotMatch(markdown, /Breaking Changes/);
+});
+
+test("selectLatestTagRange compares the newest tag against the previous patch release", () => {
+  assert.deepEqual(
+    selectLatestTagRange(["v1.15.0", "v1.15.2", "v1.16.0", "v1.15.10", "v1.9.9", "version-compare_v0.0.1", "verify"]),
+    { fromTag: "v1.15.10", toTag: "v1.16.0" },
+  );
+});
+
+test("selectLatestTagRange uses the newest prerelease as the target and skips older prereleases as the base", () => {
+  assert.deepEqual(
+    selectLatestTagRange(["v1.11.4", "v1.11.5-rc.1", "v1.11.5-rc.10", "v1.11.5-rc.2", "v1.11.4-rc.1"]),
+    { fromTag: "v1.11.4", toTag: "v1.11.5-rc.10" },
+  );
+});
+
+test("selectLatestTagRange fails when no older stable release exists", () => {
+  assert.throws(() => selectLatestTagRange(["v1.0.0"]), /No stable version tag older than v1\.0\.0/);
+  assert.throws(() => selectLatestTagRange(["release-1"]), /No version tags/);
 });
